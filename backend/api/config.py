@@ -38,6 +38,11 @@ class AppSettings(BaseModel):
     # Age limits (core/retention.py), in days; 0 = keep forever. Trash items
     # older than this are deleted for good, and History entries are dropped.
     trash_max_days: int = 30
+    # Match album (api/lookup.py): releases fetched per album search (Find more
+    # fetches this many again), and how many the dialog scores at first (Match
+    # more scores this many again). Scoring is ~1 MusicBrainz request a second.
+    album_search_fetch: int = 40
+    album_search_score: int = 12
     history_max_days: int = 90
     # What the Missing lyrics check counts (its ⚙ in the Quality panel): tracks
     # LRCLIB calls instrumental, and tracks it had nothing for -- all of them,
@@ -378,6 +383,10 @@ def update_settings(update: AppSettings):
     for k in ("rescan_delay_seconds", "rescan_quiet_minutes"):
         if k in sent and not 1 <= sent[k] <= 1440:
             raise HTTPException(400, f"{k}: 1 to 1440")
+    if "album_search_fetch" in sent and not 5 <= sent["album_search_fetch"] <= 100:
+        raise HTTPException(400, "album_search_fetch: 5 to 100 (MusicBrainz returns at most 100 a page)")
+    if "album_search_score" in sent and not 1 <= sent["album_search_score"] <= 50:
+        raise HTTPException(400, "album_search_score: 1 to 50")
     for k in ("trash_max_days", "history_max_days"):
         if k in sent and not 0 <= sent[k] <= 3650:
             raise HTTPException(400, f"{k}: 0 (keep forever) to 3650 days")

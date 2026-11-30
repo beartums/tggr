@@ -100,7 +100,7 @@ def test_match_then_stage_chosen_fields(client, lib, monkeypatch):
 
 def test_search_puts_the_tagged_release_first(client, lib, monkeypatch):
     monkeypatch.setattr(mbp, "get_release", lambda _id: RELEASE)
-    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15: [
+    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15, offset=0: [
         {"mb_album_id": "x-other", "album": album, "artist": artist, "tracks": 17, "score": 1.0},
         {"mb_album_id": REL_ID, "album": album, "artist": artist, "tracks": 3, "score": 0.9}])
     a = _insert(lib / "Shared" / "x" / "1.mp3", album="Abbey Road", artist="The Beatles", mb_album_id=REL_ID)
@@ -131,7 +131,7 @@ def test_number_and_length_alone_never_pair_without_a_title_match():
 
 def test_search_by_artist_and_by_track(client, lib, monkeypatch):
     calls = []
-    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15: calls.append(("rel", album, artist)) or
+    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15, offset=0: calls.append(("rel", album, artist)) or
                         [{"mb_album_id": "a", "album": "X", "artist": artist, "tracks": 3, "score": 1.0}])
     monkeypatch.setattr(mbp, "releases_with_recording", lambda title, artist: calls.append(("rec", title, artist)) or
                         [{"mb_album_id": "b", "album": "Y", "artist": artist, "tracks": 9, "score": 0.9}])
@@ -158,7 +158,7 @@ def test_names_from_path(tmp_path):
 
 def test_search_uses_folder_names_for_unknown_tags(client, lib, monkeypatch):
     calls = []
-    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15: calls.append((album, artist)) or [])
+    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15, offset=0: calls.append((album, artist)) or [])
     d = lib / "Shared" / "Leslie Fish" / "Sea of Dreams"
     a = _insert(d / "01 Tam Lin.flac", title="Track 1", album="Unknown Album", artist="Unknown Artist")
     r = client.post("/api/lookup/album/search", json={"track_ids": [a]}).json()
@@ -304,3 +304,21 @@ def test_prefer_close_orders_likely_releases_first():
     assert order.index("deluxe") < order.index("best-of")   # brackets ignored: same name, more tracks
     assert order.index("unknown") > order.index("orig-12")  # no track count: not "close"
     assert prefer_close(cands, None, 11)[0]["mb_album_id"] in {"orig"}   # no album name: track fit only
+
+
+def test_search_pages_with_the_configured_fetch(client, lib, monkeypatch):
+    calls = []
+
+    def fake(album, artist, limit=15, offset=0):
+        calls.append((limit, offset))
+        return [{"mb_album_id": f"r{offset + i}", "album": album, "artist": artist, "tracks": 2} for i in range(limit)]
+    monkeypatch.setattr(mbp, "search_releases", fake)
+    client.patch("/api/config", json={"album_search_fetch": 10, "album_search_score": 4})
+    ids = [_insert(lib / "Shared" / "x" / "1.mp3", album="X", artist="Y")]
+    r = client.post("/api/lookup/album/search", json={"track_ids": ids, "album": "X", "artist": "Y"}).json()
+    assert calls[-1] == (10, 0) and len(r["candidates"]) == 10
+    assert r["fetch"] == 10 and r["more"] is True and r["score_first"] == 4
+    more = client.post("/api/lookup/album/search", json={"track_ids": ids, "album": "X", "artist": "Y", "offset": 10}).json()
+    assert calls[-1] == (10, 10) and more["candidates"][0]["mb_album_id"] == "r10" and more["offset"] == 10
+    assert client.patch("/api/config", json={"album_search_fetch": 500}).status_code == 400
+    assert client.patch("/api/config", json={"album_search_score": 0}).status_code == 400

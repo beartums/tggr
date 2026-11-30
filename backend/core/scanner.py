@@ -19,7 +19,7 @@ from typing import Callable
 from core.config import settings
 from core.database import get_conn
 from core import covers
-from core.tagger import read_tags, is_audio_file, TAG_FIELDS, MB_FIELDS, RG_FIELDS, DISC_FIELDS
+from core.tagger import ANY_AUDIO, read_tags, is_audio_file, TAG_FIELDS, MB_FIELDS, RG_FIELDS, DISC_FIELDS
 
 _BATCH_SIZE = 200
 
@@ -151,6 +151,7 @@ def scan_library(
 
     # Collect all audio files first so we know the total
     all_files: list[str] = []
+    skipped: list[tuple] = []                # audio tggr can't read: core/unreadable.py
     folder_art: dict[str, str | None] = {}   # album folder -> its cover image's name
     for music_dir in music_dirs:
         if not os.path.isdir(music_dir):
@@ -168,6 +169,12 @@ def scan_library(
                     all_files.append(fpath)
                     if progress_cb and len(all_files) % 500 == 0:
                         progress_cb(0, len(all_files))   # still listing: a running count
+                elif os.path.splitext(fname)[1].lower() in ANY_AUDIO and not _excluded(fpath, patterns):
+                    try:
+                        size = os.path.getsize(fpath)
+                    except OSError:
+                        size = 0
+                    skipped.append((fpath, root, fname, os.path.splitext(fname)[1].lower(), size))
 
     total = len(all_files)
     upserted = 0
@@ -273,6 +280,13 @@ def scan_library(
 
         for d, name in folder_art.items():
             covers.record_folder(conn, d, name)
+        # Unreadable audio: this scan's list replaces what was known under its roots.
+        for r in (prune_under if prune_under is not None else music_dirs):
+            r = os.path.normpath(r)
+            conn.execute("DELETE FROM unreadable WHERE directory = ? OR substr(directory, 1, ?) = ?",
+                         (r, len(r) + 1, r + os.sep))
+        conn.executemany("INSERT OR REPLACE INTO unreadable (path, directory, filename, ext, size)"
+                         " VALUES (?, ?, ?, ?, ?)", skipped)
         conn.commit()
         if reread and prune_under is None:  # only a full scan covers every file
             conn.execute(f"PRAGMA user_version = {READER_VERSION}")

@@ -64,14 +64,20 @@ def get_tree(path: Optional[str] = None):
     if not os.path.isdir(target):
         raise HTTPException(404, "Directory not found")
 
+    from core import unreadable
     dirs, files = [], []
     try:
-        for entry in sorted(os.scandir(target), key=lambda e: (not e.is_dir(), e.name.lower())):
-            if entry.is_dir():
-                dirs.append({"name": entry.name, "path": entry.path,
-                             "has_dirs": _has_subdirs(entry.path)})
-            elif is_audio_file(entry.name):
-                files.append({"name": entry.name, "path": entry.path})
+        with db() as conn:
+            for entry in sorted(os.scandir(target), key=lambda e: (not e.is_dir(), e.name.lower())):
+                if entry.is_dir():
+                    if entry.name.startswith(".tggr-"):
+                        continue                         # the trash, temp files
+                    tracks, unread = unreadable.counts(conn, entry.path)
+                    dirs.append({"name": entry.name, "path": entry.path,
+                                 "has_dirs": _has_subdirs(entry.path),
+                                 "tracks": tracks, "unreadable": unread})
+                elif is_audio_file(entry.name):
+                    files.append({"name": entry.name, "path": entry.path})
     except PermissionError:
         raise HTTPException(403, "Permission denied")
 

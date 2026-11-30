@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Match album: leave releases out, match more, find more.** ⊘ on a release
+  leaves it out (struck, at the bottom, not scored) and the next one is scored
+  instead; **Match N more** scores the next batch; **Find N more** fetches the
+  next page from MusicBrainz. How many are fetched and scored at first is in
+  Settings → Metadata → Match album (40 and 12 by default).
+- **Audio tggr can't read is shown, not hidden**: WAV, WMA, iTunes DRM (.m4p)
+  and other files tggr can't read used to make a folder look empty, with no way
+  to select or delete them and Clean up refusing the folder. Now the Files tree
+  greys a folder holding only such files, and a folder's track list shows them
+  greyed after its tracks; hover says why and what to do (WAV/WMA: Clean up →
+  Convert audio; .m4p: DRM, re-download or delete outside tggr). The scanner
+  records them (needs one scan after upgrading).
 - **The trash is on the music share** (`.tggr-trash` beside the libraries;
   `TGGR_TRASH_DIR` overrides): deleting, converting or undoing is a rename in
   the one mount, not a copy onto the config volume, and there's room. Each item's

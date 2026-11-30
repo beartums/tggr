@@ -95,6 +95,12 @@ def _migrate(conn) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS source_links (directory TEXT NOT NULL, source TEXT NOT NULL,"
                  " album_id TEXT, method TEXT, score REAL, reasons TEXT, confirmed INTEGER NOT NULL DEFAULT 0,"
                  " status TEXT NOT NULL, info TEXT, at REAL NOT NULL, PRIMARY KEY (directory, source))")
+    # Audio files tggr can't read (WAV, WMA, m4p...): never tracks, so listed here
+    # by the scanner to show greyed in the track list and Files tree with why
+    # (core/unreadable.py). Replaced for the scanned roots on every scan.
+    conn.execute("CREATE TABLE IF NOT EXISTS unreadable (path TEXT PRIMARY KEY, directory TEXT NOT NULL,"
+                 " filename TEXT NOT NULL, ext TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("CREATE INDEX IF NOT EXISTS unreadable_dir ON unreadable(directory)")
     # The last count of each Quality check (api/library.py): shown for checks turned off.
     conn.execute("CREATE TABLE IF NOT EXISTS quality_results (key TEXT PRIMARY KEY, tracks INTEGER NOT NULL,"
                  " albums INTEGER NOT NULL, checked_at REAL NOT NULL)")

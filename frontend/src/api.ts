@@ -203,6 +203,8 @@ export interface AppSettings {
   lrclib_app_id: string
   lyrics_retry_days: number
   trash_max_days: number
+  album_search_fetch: number
+  album_search_score: number
   history_max_days: number
   lyrics_view_instrumental: boolean
   lyrics_view_not_found: boolean
@@ -391,7 +393,12 @@ export interface TreeEntry {
   name: string
   path: string
   has_dirs?: boolean
+  tracks?: number       // at or below it (folders only)
+  unreadable?: number   // audio files tggr can't read, at or below it
 }
+
+/** An audio file tggr can't read (WAV, WMA, m4p...), with why and what to do. */
+export interface UnreadableFile { path: string; name: string; directory: string; ext: string; size: number; why: string; fix: string }
 
 export interface MbCandidate {
   mb_album_id: string; album: string; artist: string | null; date: string | null; country: string | null
@@ -601,6 +608,7 @@ export const api = {
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
     emptyTrash: () => request<{ removed: number; bytes: number }>('POST', '/api/library/trash/empty'),
     trashItems: () => request<{ items: TrashItem[] }>('GET', '/api/library/trash/items'),
+    unreadable: (directory: string) => request<{ total: number; files: UnreadableFile[] }>('GET', `/api/library/unreadable?directory=${encodeURIComponent(directory)}`),
     disk: () => request<{ total: number; used: number; free: number; trash_bytes: number; old_trash_bytes?: number; db_bytes: number }>('GET', '/api/library/disk'),
     discardTrash: (names: string[]) => request<{ removed: number; bytes: number; missing: string[] }>('POST', '/api/library/trash/discard', { names }),
   },
@@ -743,9 +751,10 @@ export const api = {
 
   lookup: {
     albumSearch: (trackIds: number[], album?: string, artist?: string, by: 'album' | 'artist' | 'track' = 'album', track?: string,
-                  source: 'auto' | 'names' | 'tags' = 'auto', release?: string) =>
-      request<{ album: string | null; artist: string | null; track?: string; by: string; local_tracks: number; candidates: MbCandidate[] }>(
-        'POST', '/api/lookup/album/search', { track_ids: trackIds, album, artist, by, track, source, release }),
+                  source: 'auto' | 'names' | 'tags' = 'auto', release?: string, offset = 0) =>
+      request<{ album: string | null; artist: string | null; track?: string; by: string; local_tracks: number; candidates: MbCandidate[];
+                fetch?: number; offset?: number; more?: boolean; score_first?: number }>(
+        'POST', '/api/lookup/album/search', { track_ids: trackIds, album, artist, by, track, source, release, offset }),
     discIds: (trackIds: number[]) =>
       request<EditResult & { results: DiscIdResult[]; tracks?: number }>('POST', '/api/lookup/disc-ids', { track_ids: trackIds }),
     mbSeedArtists: (trackIds: number[]) =>
