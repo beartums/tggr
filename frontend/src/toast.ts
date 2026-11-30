@@ -1,5 +1,13 @@
 export type ToastLevel = 'info' | 'success' | 'error'
 
+/** A full config disk surfaces as a bare sqlite/OS error from whatever failed:
+ *  say where to free space. The server's own 507 message already does. */
+export function withDiskHint(message: string): string {
+  if (/disk is full|no space left/i.test(message) && !/check the trash/i.test(message))
+    return `${message}: tggr's config disk is full. Check the trash: Settings → Writing → Trash.`
+  return message
+}
+
 // ─── Message log: every toast is kept, so one that vanished can still be read ──
 type Logged = { at: number; level: ToastLevel; message: string }
 const LOG_KEY = 'tggr.messages'
@@ -66,6 +74,7 @@ export function muteErrorToasts() { muted = true }
 /** An error stays until clicked (unless given a duration), so there's time to read it. Any toast closes on a click. */
 export function toast(message: string, level: ToastLevel = 'info', duration?: number): void {
   if (muted && level === 'error') return
+  message = withDiskHint(message)
   record(level, message)
   const container = getContainer()
   const el = document.createElement('div')

@@ -202,6 +202,8 @@ export interface AppSettings {
   lrclib_api_key: string
   lrclib_app_id: string
   lyrics_retry_days: number
+  trash_max_days: number
+  history_max_days: number
   lyrics_view_instrumental: boolean
   lyrics_view_not_found: boolean
   lyrics_view_not_found_before: string
@@ -598,6 +600,9 @@ export const api = {
     fingerprintAll: () => request<{ job_id: string | null; tracks: number }>('POST', '/api/library/fingerprints'),
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
     emptyTrash: () => request<{ removed: number; bytes: number }>('POST', '/api/library/trash/empty'),
+    trashItems: () => request<{ items: TrashItem[] }>('GET', '/api/library/trash/items'),
+    disk: () => request<{ total: number; used: number; free: number; trash_bytes: number; db_bytes: number }>('GET', '/api/library/disk'),
+    discardTrash: (names: string[]) => request<{ removed: number; bytes: number; missing: string[] }>('POST', '/api/library/trash/discard', { names }),
   },
 
   tags: {
@@ -836,3 +841,5 @@ export const api = {
     },
   },
 }
+
+export type TrashItem = { name: string; kind: 'file' | 'folder'; files: number; bytes: number; trashed_at: number }

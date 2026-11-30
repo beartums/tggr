@@ -350,10 +350,17 @@ export const APP_HTML = `
           </select></label>
         <p class="settings-hint">Plex, Jellyfin, Navidrome and Music Assistant read the folder's cover.jpg; embedded art is a copy in every track, for files that leave the folder. Any art written (Match album, Covers…, an uploaded cover) is shrunk to these sizes on its longest side, never enlarged. To move existing art: select tracks → Covers….</p>
       </div>
-      <div class="settings-section">
-        <div class="settings-section-title">Trash</div>
-        <p class="settings-hint">Deleted files are moved to a trash folder and can be restored with Undo. Emptying trash frees that space permanently.</p>
+      <div class="settings-section" id="settings-trash">
+        <div class="settings-section-title">Trash and History</div>
+        <p class="settings-hint">Deleted files are moved to a trash folder and can be restored with Undo. Emptying trash frees that space permanently. Both are trimmed automatically to the ages below (0 = keep forever); discarded trash can no longer be restored by Undo.</p>
+        <label class="field-label">Discard trash after (days)
+          <input id="setting-trash-max-days" type="number" min="0" max="3650" step="1" title="Trash items older than this are deleted for good, at startup and every 6 hours. 0 = never: the trash grows until you empty it." />
+        </label>
+        <label class="field-label">Keep History for (days)
+          <input id="setting-history-max-days" type="number" min="0" max="3650" step="1" title="History entries older than this are dropped, and can no longer be undone. 0 = keep forever." />
+        </label>
         <div id="trash-status" class="acoustid-status"></div>
+        <button id="review-trash-btn" class="btn btn-ghost btn-sm" title="See the trash by day, with sizes, and discard everything before a day you choose">Review by date…</button>
         <button id="empty-trash-btn" class="btn btn-ghost btn-sm">Empty trash</button>
       </div>
       </div>
@@ -593,5 +600,6 @@ export const APP_HTML = `
     <span id="status-count" class="status-count"></span>
     <span id="status-sel" class="status-sel"></span>
     <button type="button" id="status-bg" class="status-bg" hidden></button>
+    <button type="button" id="status-disk" class="status-disk" hidden><span class="status-disk-bar"><span></span></span><span class="status-disk-pct"></span></button>
   </footer>
 `

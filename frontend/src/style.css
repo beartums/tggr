@@ -1610,6 +1610,12 @@ button.scan-status[hidden] { display: none; }
 .status-sel { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--accent); }
 .status-sel:empty { display: none; }
 .status-sel .btn-link { font-size: 12px; margin-left: 6px; }
+.status-disk { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; padding: 0; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
+.status-disk-bar { width: 48px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.status-disk-bar > span { display: block; height: 100%; width: 0; background: var(--text-muted); }
+.status-disk.disk-warn .status-disk-bar > span { background: var(--warning, #d29922); }
+.status-disk.disk-full .status-disk-bar > span { background: var(--danger); }
+.status-disk.disk-full .status-disk-pct { color: var(--danger); font-weight: 600; }
 
 /* ─── Bulk covers: one row per album folder ─────────────────────────────────── */
 .bc-modal { width: min(860px, 96vw); }
@@ -1964,6 +1970,15 @@ button.scan-status[hidden] { display: none; }
 .ef-path { font-weight: 600; overflow-wrap: anywhere; }
 .ef-files { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .ef-has .ef-path::after { content: ' · has files'; font-weight: 400; color: var(--warning, #d29922); font-size: 12px; }
+.tr-head, .tr-row { display: grid; grid-template-columns: 1fr 64px 84px 96px; gap: 8px; align-items: baseline; }
+.tr-head { padding: 4px 16px; font-size: 11px; text-transform: uppercase; color: var(--text-dim); border-bottom: 1px solid var(--border-subtle); }
+.tr-head span:not(:first-child), .tr-row span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.tr-list { padding: 0 16px 8px; display: flex; flex-direction: column; }
+.tr-row { text-align: left; background: none; border: 0; border-top: 1px solid var(--border-subtle); padding: 6px 0; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.tr-row:hover { background: var(--bg-hover, rgba(127,127,127,.08)); }
+.tr-off span { opacity: 0.45; text-decoration: line-through; }
+.tr-cut { box-shadow: inset 0 2px 0 var(--danger); }
+.tr-cut .tr-day::before { content: 'cutoff · '; color: var(--danger); text-decoration: none; display: inline-block; }
 /* Clean up → Convert audio */
 .ca-mark { color: var(--accent); }
 .ca-prot { color: var(--warning, #d29922); }

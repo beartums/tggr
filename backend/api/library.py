@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from fastapi.responses import PlainTextResponse
 
 from core.config import settings
+from core.retention import remove_trash_item, trash_entry
 from core.database import db
 from core import duplicates, groups as grp, layout, lyricsgroups, lyricsjob, mblookups, search, sourcelinks, staging
 from core.multivalue import MULTI_FIELDS, split_values
@@ -657,6 +658,51 @@ def trash_info():
         return {"count": 0, "bytes": 0}
     files = [f for f in trash.rglob("*") if f.is_file()]
     return {"count": len(files), "bytes": sum(f.stat().st_size for f in files)}
+
+
+@router.get("/disk")
+def config_disk():
+    """How full the config volume is (the database and the trash live there):
+    the status bar's meter. A full one fails every write."""
+    total, used, free = shutil.disk_usage(settings.config_dir)
+    trash = settings.config_dir / "trash"
+    tb = sum(f.stat().st_size for f in trash.rglob("*") if f.is_file()) if trash.is_dir() else 0
+    db = sum(f.stat().st_size for f in settings.config_dir.glob("library.db*") if f.is_file())
+    return {"total": total, "used": used, "free": free, "trash_bytes": tb, "db_bytes": db}
+
+
+@router.get("/trash/items")
+def trash_items():
+    """Every top-level trash item, newest first, for choosing what to discard."""
+    trash = settings.config_dir / "trash"
+    if not trash.is_dir():
+        return {"items": []}
+    items = [trash_entry(f) for f in trash.iterdir() if f.is_file() or f.is_dir()]
+    items.sort(key=lambda i: i["trashed_at"], reverse=True)
+    return {"items": items}
+
+
+class TrashNames(BaseModel):
+    names: list[str]
+
+
+@router.post("/trash/discard")
+def discard_trash(req: TrashNames):
+    """Permanently delete these top-level trash items. Not undoable: History
+    can no longer restore what they held."""
+    trash = settings.config_dir / "trash"
+    removed, freed, missing = 0, 0, []
+    for name in dict.fromkeys(req.names):
+        f = trash / name
+        if not name or "/" in name or "\\" in name or name in (".", "..") or f.parent != trash:
+            raise HTTPException(400, f"not a trash item: {name!r}")
+        if not (f.is_file() or f.is_dir()):
+            missing.append(name)
+            continue
+        e = remove_trash_item(f)
+        removed += e["files"]
+        freed += e["bytes"]
+    return {"removed": removed, "bytes": freed, "missing": missing}
 
 
 @router.post("/trash/empty")

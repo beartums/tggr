@@ -111,6 +111,17 @@ async def auto_scan_loop() -> None:
                 pass
 
 
+async def retention_loop() -> None:
+    """Apply the trash and History age limits at startup, then every 6 hours."""
+    from core import retention
+    while True:
+        try:
+            await asyncio.to_thread(retention.run)
+        except Exception:
+            pass
+        await asyncio.sleep(6 * 3600)
+
+
 async def run_scan_job(job_id: str, directory: str | None = None) -> None:
     """
     Run a library scan as a background task, updating job status in DB.

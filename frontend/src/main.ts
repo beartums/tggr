@@ -19,6 +19,7 @@ import { openParseNames } from './parsenames'
 import { openLayoutMove } from './layoutmove'
 import { openDeleteFiles } from './deletefiles'
 import { openEmptyFolders } from './emptyfolders'
+import { openTrashReview } from './trashreview'
 import { openConvertAudio } from './convertaudio'
 import { openMergeAlbums } from './mergealbums'
 import { openCovers, openChangeCover, openBulkCovers } from './covers'
@@ -2393,6 +2394,31 @@ async function watchJobs() {
   if (otherJobs.length && !jobsTimer) jobsTimer = setInterval(tick, 2000)
 }
 window.addEventListener('tggr:job', () => { watchJobs() })
+// Config disk meter: the database and the trash share one volume, and a full
+// one fails every write ("database or disk is full"). Amber from 80 %, red from 90 %.
+const statusDiskEl = document.getElementById('status-disk')!
+async function refreshDisk() {
+  try {
+    const d = await api.library.disk()
+    const pct = d.total ? Math.round(d.used / d.total * 100) : 0
+    statusDiskEl.hidden = !d.total
+    statusDiskEl.classList.toggle('disk-warn', pct >= 80 && pct < 90)
+    statusDiskEl.classList.toggle('disk-full', pct >= 90)
+    statusDiskEl.querySelector<HTMLElement>('.status-disk-bar > span')!.style.width = `${Math.min(100, pct)}%`
+    statusDiskEl.querySelector('.status-disk-pct')!.textContent = `${pct}%`
+    statusDiskEl.title = `Config disk: ${fmtBytes(d.used)} of ${fmtBytes(d.total)} used (${pct}%), ${fmtBytes(d.free)} free\n` +
+      `Trash ${fmtBytes(d.trash_bytes)} · database ${fmtBytes(d.db_bytes)}\nClick for Trash and History settings`
+  } catch { /* not signed in yet */ }
+}
+statusDiskEl.addEventListener('click', async () => {
+  if (!settingsModal.classList.contains('open')) await openSettings()
+  showSettingsTab('settings')
+  showSettingsSection('writing')
+  document.getElementById('settings-trash')!.scrollIntoView({ block: 'start' })
+})
+refreshDisk()
+setInterval(refreshDisk, 5 * 60 * 1000)
+
 statusBgEl.addEventListener('click', async () => {
   if (!settingsModal.classList.contains('open')) await openSettings()
   showSettingsTab('background')
@@ -4071,6 +4097,8 @@ const settingsModal     = document.getElementById('settings-sidebar')!
 // A field is sent when typed into (replace) or removed; otherwise left alone.
 const lrclibAppIdInput = document.getElementById('setting-lrclib-app-id') as HTMLInputElement
 const lyricsRetryDaysInput = document.getElementById('setting-lyrics-retry-days') as HTMLInputElement
+const trashMaxDaysInput = document.getElementById('setting-trash-max-days') as HTMLInputElement
+const historyMaxDaysInput = document.getElementById('setting-history-max-days') as HTMLInputElement
 const secretInputs = [...document.querySelectorAll<HTMLInputElement>('[data-secret]')]
 function showSecrets(s: AppSettings) {
   for (const i of secretInputs) {
@@ -4446,6 +4474,8 @@ async function openSettings() {
     loadSourceSettings(paneSettings, s)
     lrclibAppIdInput.value    = s.lrclib_app_id ?? ''
     lyricsRetryDaysInput.value = String(s.lyrics_retry_days ?? 30)
+    trashMaxDaysInput.value = String(s.trash_max_days ?? 30)
+    historyMaxDaysInput.value = String(s.history_max_days ?? 90)
     scanExcludeInput.value    = (s.scan_exclude ?? []).join('\n')
     autoScanInput.value       = String(s.auto_scan_minutes ?? 0)
     renameOnSaveInput.checked = s.rename_on_save
@@ -4506,6 +4536,7 @@ async function openSettings() {
 
 const trashStatusEl = document.getElementById('trash-status')!
 const emptyTrashBtn = document.getElementById('empty-trash-btn') as HTMLButtonElement
+const reviewTrashBtn = document.getElementById('review-trash-btn') as HTMLButtonElement
 
 // Backup: download everything; restore replaces it (then reloads with the backup's preferences).
 document.getElementById('backup-download-btn')!.addEventListener('click', async (e) => {
@@ -4567,16 +4598,20 @@ backupFile.addEventListener('change', async () => {
 
 
 async function refreshTrashStatus() {
+  refreshDisk()
   try {
     const { count, bytes } = await api.library.trashInfo()
     trashStatusEl.textContent = count
       ? `${count} file${count !== 1 ? 's' : ''} in trash · ${fmtBytes(bytes)}`
       : 'Trash is empty'
     emptyTrashBtn.disabled = count === 0
+    reviewTrashBtn.disabled = count === 0
   } catch {
     trashStatusEl.textContent = ''
   }
 }
+
+reviewTrashBtn.addEventListener('click', () => openTrashReview(refreshTrashStatus))
 
 emptyTrashBtn.addEventListener('click', async () => {
   if (!confirm('Permanently delete all files in the trash? This cannot be undone.')) return
@@ -4724,6 +4759,8 @@ function collectSettings(): Partial<AppSettings> {
     ...collectSourceSettings(paneSettings),
     lrclib_app_id:     lrclibAppIdInput.value.trim(),
     lyrics_retry_days: Math.max(0, Math.round(Number(lyricsRetryDaysInput.value) || 0)),
+    trash_max_days:    Math.min(3650, Math.max(0, Math.round(Number(trashMaxDaysInput.value) || 0))),
+    history_max_days:  Math.min(3650, Math.max(0, Math.round(Number(historyMaxDaysInput.value) || 0))),
     rename_on_save:    renameOnSaveInput.checked,
     stage_changes:     stageChangesInput.checked,
     cover_target:      coverTargetInput.value as AppSettings['cover_target'],

@@ -83,3 +83,98 @@ def test_trash_info_and_empty(client):
 
     assert client.post("/api/library/trash/empty").json()["removed"] == 1
     assert client.get("/api/library/trash").json()["count"] == 0
+
+
+def test_trash_items_and_discard(client):
+    import os, time
+    trash = settings.config_dir / "trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    (trash / "old.flac").write_bytes(b"x" * 100)
+    time.sleep(0.05)
+    folder = trash / "folder_ab_Album"
+    (folder / "Scans").mkdir(parents=True)
+    (folder / "a.jpg").write_bytes(b"y" * 20)
+    (folder / "Scans" / "b.jpg").write_bytes(b"z" * 30)
+
+    items = client.get("/api/library/trash/items").json()["items"]
+    assert [i["name"] for i in items] == ["folder_ab_Album", "old.flac"]   # newest first
+    assert items[0] == {**items[0], "kind": "folder", "files": 2, "bytes": 50}
+    assert items[1]["bytes"] == 100 and items[1]["trashed_at"] <= items[0]["trashed_at"]
+
+    r = client.post("/api/library/trash/discard", json={"names": ["old.flac", "gone.mp3"]}).json()
+    assert r == {"removed": 1, "bytes": 100, "missing": ["gone.mp3"]}
+    assert not (trash / "old.flac").exists() and folder.exists()
+
+    for bad in ["../library.db", "folder_ab_Album/a.jpg", "..", ""]:
+        assert client.post("/api/library/trash/discard", json={"names": [bad]}).status_code == 400
+    assert (settings.config_dir / "trash" / "folder_ab_Album" / "a.jpg").exists()
+
+    r = client.post("/api/library/trash/discard", json={"names": ["folder_ab_Album"]}).json()
+    assert r["removed"] == 2 and r["bytes"] == 50 and not folder.exists()
+
+
+def test_retention_trash_and_history(client):
+    import time
+    from core import retention
+    trash = settings.config_dir / "trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    (trash / "a.flac").write_bytes(b"x" * 10)
+    (trash / "folder_x").mkdir()
+    (trash / "folder_x" / "b.jpg").write_bytes(b"y" * 5)
+    now = time.time()
+    assert retention.purge_trash(30, now=now) == {"removed": 0, "bytes": 0}       # all fresh
+    assert retention.purge_trash(0, now=now + 999 * 86400)["removed"] == 0         # 0 = keep forever
+    assert retention.purge_trash(30, now=now + 31 * 86400) == {"removed": 2, "bytes": 15}
+    assert not any(trash.iterdir())
+
+    with db() as conn:
+        conn.execute("INSERT INTO change_log (ts, kind, summary, data) VALUES (?, 'tag_edit', 'old', '{}')", (now - 100 * 86400,))
+        conn.execute("INSERT INTO change_log (ts, kind, summary, data) VALUES (?, 'tag_edit', 'new', '{}')", (now,))
+        assert retention.purge_history(conn, 0) == 0
+        assert retention.purge_history(conn, 90, now=now) == 1
+        assert [r[0] for r in conn.execute("SELECT summary FROM change_log")] == ["new"]
+
+
+def test_retention_settings(client):
+    s = client.get("/api/config").json()
+    assert s["trash_max_days"] == 30 and s["history_max_days"] == 90
+    assert client.patch("/api/config", json={"trash_max_days": 7, "history_max_days": 0}).status_code == 200
+    s = client.get("/api/config").json()
+    assert s["trash_max_days"] == 7 and s["history_max_days"] == 0 and s["retention_last"]["at"]
+    assert client.patch("/api/config", json={"trash_max_days": -1}).status_code == 400
+    assert client.patch("/api/config", json={"history_max_days": 4000}).status_code == 400
+
+
+def test_disk_full_says_check_the_trash():
+    import errno
+    import sqlite3
+    from main import _disk_full, DISK_FULL
+    assert _disk_full(sqlite3.OperationalError("database or disk is full"))
+    assert _disk_full(OSError(errno.ENOSPC, "No space left on device"))
+    assert not _disk_full(sqlite3.OperationalError("no such table: x"))
+    assert "Check the trash" in DISK_FULL
+
+
+def test_disk_full_is_a_507():
+    import sqlite3
+    from fastapi.testclient import TestClient
+    from main import app
+
+    def full():
+        raise sqlite3.OperationalError("database or disk is full")
+    app.add_api_route("/api/test-disk-full", full)
+    app.router.routes.insert(0, app.router.routes.pop())   # ahead of the SPA catch-all
+    try:
+        r = TestClient(app, raise_server_exceptions=False).get("/api/test-disk-full")
+        assert r.status_code == 507 and "Check the trash" in r.json()["detail"]
+    finally:
+        app.router.routes = [x for x in app.router.routes if getattr(x, "path", "") != "/api/test-disk-full"]
+
+
+def test_config_disk(client):
+    trash = settings.config_dir / "trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    (trash / "t.flac").write_bytes(b"x" * 1234)
+    d = client.get("/api/library/disk").json()
+    assert d["total"] > 0 and 0 < d["used"] <= d["total"] and d["free"] >= 0
+    assert d["trash_bytes"] == 1234 and d["db_bytes"] > 0

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Trash by date** (Settings → Writing → Trash → **Review by date…**): the
+  trash grouped by the day things went into it, newest first, with each day's
+  size and a running total of that day plus everything older. Click a day to
+  discard it and everything before it (click again to clear), then **Discard**.
+  Discarded files can no longer be restored by Undo.
+- **Age limits for the trash and History** (Settings → Writing → Trash and
+  History): trash items older than **30 days** and History entries older than
+  **90 days** are removed at startup and every 6 hours, and right away when you
+  change either. 0 keeps forever.
+- **Config disk meter** in the status bar: how full the volume holding the
+  database and trash is (amber from 80 %, red from 90 %); hover for trash and
+  database sizes, click for Trash and History settings.
+- **"Disk is full" says what to do**: a full config disk now answers 507 with
+  "Check the trash: Settings → Writing → Trash", and any message mentioning a
+  full disk gets the same hint.
 - **Album sources: Deezer and iTunes** (Settings → Album sources; no keys). Each
   album folder is found on them by the strongest evidence first: its
   **barcode** (a CD rip's, or its MusicBrainz release's) or its tracks'

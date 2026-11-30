@@ -40,7 +40,7 @@ from api.sources import router as sources_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     import asyncio
-    from core.tasks import auto_scan_loop, mark_interrupted
+    from core.tasks import auto_scan_loop, mark_interrupted, retention_loop
 
     settings.config_dir.mkdir(parents=True, exist_ok=True)
     from core.secrets import seal_existing
@@ -48,10 +48,12 @@ async def lifespan(app: FastAPI):
     init_db()
     mark_interrupted()
     task = asyncio.create_task(auto_scan_loop())
+    keep = asyncio.create_task(retention_loop())
     try:
         yield
     finally:
         task.cancel()
+        keep.cancel()
 
 
 class AuthMiddleware:
@@ -88,6 +90,17 @@ class AuthMiddleware:
 
 app = FastAPI(title="tggr", version="0.3.0", lifespan=lifespan)
 app.add_middleware(AuthMiddleware)
+
+DISK_FULL = ("tggr's config disk is full, so nothing can be saved. Check the trash: "
+             "Settings → Writing → Trash (Review by date… or Empty trash).")
+
+
+def _disk_full(exc: BaseException) -> bool:
+    import errno
+    import sqlite3
+    if isinstance(exc, sqlite3.OperationalError):
+        return "disk is full" in str(exc) or "database or disk is full" in str(exc)
+    return isinstance(exc, OSError) and exc.errno == errno.ENOSPC
 
 @app.get("/api/health", tags=["ops"])
 def health():
@@ -138,6 +151,10 @@ def about():
 @app.exception_handler(Exception)
 async def _unhandled(request: Request, exc: Exception):
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    # A full config volume fails every write with a bare sqlite/OS error: say
+    # what it means and where to free space.
+    if _disk_full(exc):
+        return JSONResponse({"detail": DISK_FULL}, status_code=507)
     return JSONResponse({"detail": "Internal server error"}, status_code=500)
 
 
