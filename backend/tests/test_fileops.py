@@ -169,3 +169,12 @@ def test_disk_full_is_a_507():
         assert r.status_code == 507 and "Check the trash" in r.json()["detail"]
     finally:
         app.router.routes = [x for x in app.router.routes if getattr(x, "path", "") != "/api/test-disk-full"]
+
+
+def test_config_disk(client):
+    trash = settings.config_dir / "trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    (trash / "t.flac").write_bytes(b"x" * 1234)
+    d = client.get("/api/library/disk").json()
+    assert d["total"] > 0 and 0 < d["used"] <= d["total"] and d["free"] >= 0
+    assert d["trash_bytes"] == 1234 and d["db_bytes"] > 0

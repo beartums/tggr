@@ -601,6 +601,7 @@ export const api = {
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
     emptyTrash: () => request<{ removed: number; bytes: number }>('POST', '/api/library/trash/empty'),
     trashItems: () => request<{ items: TrashItem[] }>('GET', '/api/library/trash/items'),
+    disk: () => request<{ total: number; used: number; free: number; trash_bytes: number; db_bytes: number }>('GET', '/api/library/disk'),
     discardTrash: (names: string[]) => request<{ removed: number; bytes: number; missing: string[] }>('POST', '/api/library/trash/discard', { names }),
   },
 

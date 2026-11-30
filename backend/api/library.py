@@ -660,6 +660,17 @@ def trash_info():
     return {"count": len(files), "bytes": sum(f.stat().st_size for f in files)}
 
 
+@router.get("/disk")
+def config_disk():
+    """How full the config volume is (the database and the trash live there):
+    the status bar's meter. A full one fails every write."""
+    total, used, free = shutil.disk_usage(settings.config_dir)
+    trash = settings.config_dir / "trash"
+    tb = sum(f.stat().st_size for f in trash.rglob("*") if f.is_file()) if trash.is_dir() else 0
+    db = sum(f.stat().st_size for f in settings.config_dir.glob("library.db*") if f.is_file())
+    return {"total": total, "used": used, "free": free, "trash_bytes": tb, "db_bytes": db}
+
+
 @router.get("/trash/items")
 def trash_items():
     """Every top-level trash item, newest first, for choosing what to discard."""

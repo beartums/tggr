@@ -2394,6 +2394,31 @@ async function watchJobs() {
   if (otherJobs.length && !jobsTimer) jobsTimer = setInterval(tick, 2000)
 }
 window.addEventListener('tggr:job', () => { watchJobs() })
+// Config disk meter: the database and the trash share one volume, and a full
+// one fails every write ("database or disk is full"). Amber from 80 %, red from 90 %.
+const statusDiskEl = document.getElementById('status-disk')!
+async function refreshDisk() {
+  try {
+    const d = await api.library.disk()
+    const pct = d.total ? Math.round(d.used / d.total * 100) : 0
+    statusDiskEl.hidden = !d.total
+    statusDiskEl.classList.toggle('disk-warn', pct >= 80 && pct < 90)
+    statusDiskEl.classList.toggle('disk-full', pct >= 90)
+    statusDiskEl.querySelector<HTMLElement>('.status-disk-bar > span')!.style.width = `${Math.min(100, pct)}%`
+    statusDiskEl.querySelector('.status-disk-pct')!.textContent = `${pct}%`
+    statusDiskEl.title = `Config disk: ${fmtBytes(d.used)} of ${fmtBytes(d.total)} used (${pct}%), ${fmtBytes(d.free)} free\n` +
+      `Trash ${fmtBytes(d.trash_bytes)} · database ${fmtBytes(d.db_bytes)}\nClick for Trash and History settings`
+  } catch { /* not signed in yet */ }
+}
+statusDiskEl.addEventListener('click', async () => {
+  if (!settingsModal.classList.contains('open')) await openSettings()
+  showSettingsTab('settings')
+  showSettingsSection('writing')
+  document.getElementById('settings-trash')!.scrollIntoView({ block: 'start' })
+})
+refreshDisk()
+setInterval(refreshDisk, 5 * 60 * 1000)
+
 statusBgEl.addEventListener('click', async () => {
   if (!settingsModal.classList.contains('open')) await openSettings()
   showSettingsTab('background')
@@ -4573,6 +4598,7 @@ backupFile.addEventListener('change', async () => {
 
 
 async function refreshTrashStatus() {
+  refreshDisk()
   try {
     const { count, bytes } = await api.library.trashInfo()
     trashStatusEl.textContent = count

@@ -350,7 +350,7 @@ export const APP_HTML = `
           </select></label>
         <p class="settings-hint">Plex, Jellyfin, Navidrome and Music Assistant read the folder's cover.jpg; embedded art is a copy in every track, for files that leave the folder. Any art written (Match album, Covers…, an uploaded cover) is shrunk to these sizes on its longest side, never enlarged. To move existing art: select tracks → Covers….</p>
       </div>
-      <div class="settings-section">
+      <div class="settings-section" id="settings-trash">
         <div class="settings-section-title">Trash and History</div>
         <p class="settings-hint">Deleted files are moved to a trash folder and can be restored with Undo. Emptying trash frees that space permanently. Both are trimmed automatically to the ages below (0 = keep forever); discarded trash can no longer be restored by Undo.</p>
         <label class="field-label">Discard trash after (days)
@@ -600,5 +600,6 @@ export const APP_HTML = `
     <span id="status-count" class="status-count"></span>
     <span id="status-sel" class="status-sel"></span>
     <button type="button" id="status-bg" class="status-bg" hidden></button>
+    <button type="button" id="status-disk" class="status-disk" hidden><span class="status-disk-bar"><span></span></span><span class="status-disk-pct"></span></button>
   </footer>
 `
