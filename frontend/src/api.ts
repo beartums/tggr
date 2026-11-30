@@ -202,6 +202,8 @@ export interface AppSettings {
   lrclib_api_key: string
   lrclib_app_id: string
   lyrics_retry_days: number
+  trash_max_days: number
+  history_max_days: number
   lyrics_view_instrumental: boolean
   lyrics_view_not_found: boolean
   lyrics_view_not_found_before: string

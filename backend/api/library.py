@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from fastapi.responses import PlainTextResponse
 
 from core.config import settings
+from core.retention import remove_trash_item, trash_entry
 from core.database import db
 from core import duplicates, groups as grp, layout, lyricsgroups, lyricsjob, mblookups, search, sourcelinks, staging
 from core.multivalue import MULTI_FIELDS, split_values
@@ -659,25 +660,13 @@ def trash_info():
     return {"count": len(files), "bytes": sum(f.stat().st_size for f in files)}
 
 
-def _trash_entry(f: Path) -> dict:
-    """One top-level trash item. trashed_at is st_ctime: a move into the trash
-    keeps the file's mtime (shutil.move copies it across filesystems), but the
-    inode change time is set when it arrives."""
-    st = f.stat()
-    if f.is_dir():
-        inside = [q for q in f.rglob("*") if q.is_file()]
-        return {"name": f.name, "kind": "folder", "files": len(inside),
-                "bytes": sum(q.stat().st_size for q in inside), "trashed_at": st.st_ctime}
-    return {"name": f.name, "kind": "file", "files": 1, "bytes": st.st_size, "trashed_at": st.st_ctime}
-
-
 @router.get("/trash/items")
 def trash_items():
     """Every top-level trash item, newest first, for choosing what to discard."""
     trash = settings.config_dir / "trash"
     if not trash.is_dir():
         return {"items": []}
-    items = [_trash_entry(f) for f in trash.iterdir() if f.is_file() or f.is_dir()]
+    items = [trash_entry(f) for f in trash.iterdir() if f.is_file() or f.is_dir()]
     items.sort(key=lambda i: i["trashed_at"], reverse=True)
     return {"items": items}
 
@@ -699,11 +688,7 @@ def discard_trash(req: TrashNames):
         if not (f.is_file() or f.is_dir()):
             missing.append(name)
             continue
-        e = _trash_entry(f)
-        if f.is_dir():
-            shutil.rmtree(f)
-        else:
-            f.unlink()
+        e = remove_trash_item(f)
         removed += e["files"]
         freed += e["bytes"]
     return {"removed": removed, "bytes": freed, "missing": missing}

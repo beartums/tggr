@@ -35,6 +35,10 @@ class AppSettings(BaseModel):
     # Tracks LRCLIB had nothing for are skipped by lookups; after this many days
     # they're "due" again (the Lyrics lookup filter, the retry option). 0 = never.
     lyrics_retry_days: int = 30
+    # Age limits (core/retention.py), in days; 0 = keep forever. Trash items
+    # older than this are deleted for good, and History entries are dropped.
+    trash_max_days: int = 30
+    history_max_days: int = 90
     # What the Missing lyrics check counts (its ⚙ in the Quality panel): tracks
     # LRCLIB calls instrumental, and tracks it had nothing for -- all of them,
     # or ("YYYY-MM-DD") only those last tried before that day.
@@ -205,7 +209,7 @@ def _save(s: AppSettings) -> None:
 
 @router.get("")
 def get_settings():
-    from core import integrations
+    from core import integrations, retention
     s = _load()
     return {
         **s.model_dump(),
@@ -218,6 +222,7 @@ def get_settings():
         "default_music_dir": str(settings.music_dir),
         "env_library_roots": settings.library_roots,
         "effective_library_roots": [str(r) for r in get_library_roots()],
+        "retention_last": retention.last,
     }
 
 
@@ -373,6 +378,9 @@ def update_settings(update: AppSettings):
     for k in ("rescan_delay_seconds", "rescan_quiet_minutes"):
         if k in sent and not 1 <= sent[k] <= 1440:
             raise HTTPException(400, f"{k}: 1 to 1440")
+    for k in ("trash_max_days", "history_max_days"):
+        if k in sent and not 0 <= sent[k] <= 3650:
+            raise HTTPException(400, f"{k}: 0 (keep forever) to 3650 days")
     if "cover_order" in sent:
         order = [x for x in dict.fromkeys(sent["cover_order"]) if x in COVER_SOURCES]
         sent["cover_order"] = order + [x for x in COVER_SOURCES if x not in order]
@@ -396,6 +404,9 @@ def update_settings(update: AppSettings):
         from core.database import db
         with db() as conn:
             groups.forget(conn, {g.id for g in sent["groups"]})
+    if {"trash_max_days", "history_max_days"} & sent.keys():
+        from core import retention
+        retention.run()
     from core import integrations
     integrations.settings_changed()
     return get_settings()

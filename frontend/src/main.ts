@@ -4072,6 +4072,8 @@ const settingsModal     = document.getElementById('settings-sidebar')!
 // A field is sent when typed into (replace) or removed; otherwise left alone.
 const lrclibAppIdInput = document.getElementById('setting-lrclib-app-id') as HTMLInputElement
 const lyricsRetryDaysInput = document.getElementById('setting-lyrics-retry-days') as HTMLInputElement
+const trashMaxDaysInput = document.getElementById('setting-trash-max-days') as HTMLInputElement
+const historyMaxDaysInput = document.getElementById('setting-history-max-days') as HTMLInputElement
 const secretInputs = [...document.querySelectorAll<HTMLInputElement>('[data-secret]')]
 function showSecrets(s: AppSettings) {
   for (const i of secretInputs) {
@@ -4447,6 +4449,8 @@ async function openSettings() {
     loadSourceSettings(paneSettings, s)
     lrclibAppIdInput.value    = s.lrclib_app_id ?? ''
     lyricsRetryDaysInput.value = String(s.lyrics_retry_days ?? 30)
+    trashMaxDaysInput.value = String(s.trash_max_days ?? 30)
+    historyMaxDaysInput.value = String(s.history_max_days ?? 90)
     scanExcludeInput.value    = (s.scan_exclude ?? []).join('\n')
     autoScanInput.value       = String(s.auto_scan_minutes ?? 0)
     renameOnSaveInput.checked = s.rename_on_save
@@ -4729,6 +4733,8 @@ function collectSettings(): Partial<AppSettings> {
     ...collectSourceSettings(paneSettings),
     lrclib_app_id:     lrclibAppIdInput.value.trim(),
     lyrics_retry_days: Math.max(0, Math.round(Number(lyricsRetryDaysInput.value) || 0)),
+    trash_max_days:    Math.min(3650, Math.max(0, Math.round(Number(trashMaxDaysInput.value) || 0))),
+    history_max_days:  Math.min(3650, Math.max(0, Math.round(Number(historyMaxDaysInput.value) || 0))),
     rename_on_save:    renameOnSaveInput.checked,
     stage_changes:     stageChangesInput.checked,
     cover_target:      coverTargetInput.value as AppSettings['cover_target'],
