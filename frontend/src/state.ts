@@ -80,6 +80,8 @@ export interface DirNode {
   name:     string
   path:     string
   hasDirs?: boolean   // false = known to have no subfolders (no arrow)
+  tracks?: number     // tracks at or below it
+  unreadable?: number // audio files at or below it that tggr can't read
   children: DirNode[] | null
   loading:  boolean
   expanded: boolean
@@ -105,6 +107,8 @@ export interface State {
   selectedDirectory: string | null
   // track list
   tracks:            Track[]
+  // Files view of a folder: its audio files tggr can't read, shown greyed after the tracks.
+  unreadable:        { total: number; files: import('./api').UnreadableFile[] }
   total:             number
   selectedIds:       Set<number>
   query:             string
@@ -154,6 +158,7 @@ export const state: State = {
   rootNode:          null,
   selectedDirectory: null,
   tracks:            [],
+  unreadable:        { total: 0, files: [] },
   total:             0,
   selectedIds:       new Set(),
   query:             '',

@@ -783,6 +783,15 @@ def list_tracks(
         return {"total": total, "tracks": _tracks(conn, rows)}
 
 
+@router.get("/unreadable")
+def list_unreadable(directory: str, limit: int = Query(200, le=1000)):
+    """Audio files at or below a folder that tggr can't read (WAV, WMA, m4p...),
+    each with why and what to do: shown greyed under the folder's tracks."""
+    from core import unreadable
+    with db() as conn:
+        return unreadable.under(conn, directory, limit)
+
+
 @router.get("/track-ids")
 def list_track_ids(view: View = Depends(), limit: int = Query(20000, le=100000)):
     """Every writable track id in the view, in view order -- 'select all N' across pages."""

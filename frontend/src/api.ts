@@ -391,7 +391,12 @@ export interface TreeEntry {
   name: string
   path: string
   has_dirs?: boolean
+  tracks?: number       // at or below it (folders only)
+  unreadable?: number   // audio files tggr can't read, at or below it
 }
+
+/** An audio file tggr can't read (WAV, WMA, m4p...), with why and what to do. */
+export interface UnreadableFile { path: string; name: string; directory: string; ext: string; size: number; why: string; fix: string }
 
 export interface MbCandidate {
   mb_album_id: string; album: string; artist: string | null; date: string | null; country: string | null
@@ -601,6 +606,7 @@ export const api = {
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
     emptyTrash: () => request<{ removed: number; bytes: number }>('POST', '/api/library/trash/empty'),
     trashItems: () => request<{ items: TrashItem[] }>('GET', '/api/library/trash/items'),
+    unreadable: (directory: string) => request<{ total: number; files: UnreadableFile[] }>('GET', `/api/library/unreadable?directory=${encodeURIComponent(directory)}`),
     disk: () => request<{ total: number; used: number; free: number; trash_bytes: number; old_trash_bytes?: number; db_bytes: number }>('GET', '/api/library/disk'),
     discardTrash: (names: string[]) => request<{ removed: number; bytes: number; missing: string[] }>('POST', '/api/library/trash/discard', { names }),
   },

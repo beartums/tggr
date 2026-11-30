@@ -398,6 +398,18 @@ function renderDirNode(node: DirNode, depth: number): HTMLElement {
   label.className = 'tree-label'
   label.textContent = node.name
 
+  // Audio tggr can't read: a folder with only that looks empty and can't be cleaned up -- say why.
+  if (node.unreadable) {
+    const n = node.unreadable, files = `${n} audio file${n !== 1 ? 's' : ''} tggr can't read (WAV, WMA, iTunes DRM…)`
+    if (!node.tracks) {
+      row.classList.add('tree-unreadable')
+      row.title = `${node.name}: only ${files}, so it shows no tracks, and Clean up won't remove it.\n` +
+        `Click it to see each file and what to do (WAV and WMA: Clean up → Convert audio).`
+    } else {
+      row.title = `${node.name}: also ${files}. Click it to see them, greyed, after the tracks.`
+    }
+  }
+
   row.append(arrow, icon, label)
   li.appendChild(row)
 
@@ -1143,6 +1155,35 @@ trackTheadRow.addEventListener('dblclick', (e) => {
   applyColWidths()
 })
 
+/** The folder's audio files tggr can't read: greyed rows after the tracks, each
+ *  with why and what to do on hover. Not selectable (they aren't tracks). */
+function renderUnreadable() {
+  const u = state.unreadable
+  if (!u.total) return
+  const cols = trackTheadRow.children.length || 1
+  const base = state.selectedDirectory ?? ''
+  const rel = (d: string) => d.startsWith(base) ? d.slice(base.length).replace(/^\//, '') : d
+  const head = document.createElement('tr')
+  head.className = 'row-unreadable-head'
+  head.innerHTML = `<td colspan="${cols}">${u.total} audio file${u.total !== 1 ? 's' : ''} here tggr can't read — hover one for why and what to do</td>`
+  trackTbody.appendChild(head)
+  for (const f of u.files) {
+    const tr = document.createElement('tr')
+    tr.className = 'row-unreadable'
+    tr.title = `${f.why}\n\nWhat to do: ${f.fix}`
+    const where = rel(f.directory)
+    tr.innerHTML = `<td colspan="${cols}"><span class="ur-ext">${esc(f.ext.slice(1).toUpperCase())}</span>${esc(f.name)}` +
+      `<span class="ur-meta">${fmtBytes(f.size)}${where ? ' · ' + esc(where) : ''}</span></td>`
+    trackTbody.appendChild(tr)
+  }
+  if (u.total > u.files.length) {
+    const more = document.createElement('tr')
+    more.className = 'row-unreadable-head'
+    more.innerHTML = `<td colspan="${cols}">+${u.total - u.files.length} more</td>`
+    trackTbody.appendChild(more)
+  }
+}
+
 function renderTracks() {
   gridBeforeRender()
   // Emptying the table can clamp the scroll (Quality views measure widths
@@ -1150,7 +1191,10 @@ function renderTracks() {
   const { scrollTop, scrollLeft } = tableWrapEl
   trackTbody.innerHTML = ''
 
-  if (!state.tracks.length) {
+  if (!state.tracks.length && state.unreadable.total) {
+    trackEmpty.hidden = true
+    renderUnreadable()
+  } else if (!state.tracks.length) {
     const pristine = state.total === 0 && !state.query && !state.artists.length
       && !state.tagPath.length
       && state.selectedDirectory === null && !state.selectedIssue
@@ -1226,6 +1270,7 @@ function renderTracks() {
     })
     trackTbody.appendChild(tr)
   }
+  if (state.tracks.length && state.offset + state.tracks.length >= state.total) renderUnreadable()
   tableWrapEl.scrollTop = scrollTop; tableWrapEl.scrollLeft = scrollLeft
   gridAfterRender()
 
@@ -1233,7 +1278,7 @@ function renderTracks() {
   if (sa) {
     const allSel = state.tracks.every(t => state.selectedIds.has(t.id))
     const anySel = state.tracks.some(t => state.selectedIds.has(t.id))
-    sa.checked       = allSel
+    sa.checked       = allSel && state.tracks.length > 0   // no tracks (only unreadable files): nothing to tick
     sa.indeterminate = !allSel && anySel
   }
 
@@ -2485,7 +2530,7 @@ async function loadTree() {
     state.rootNode = {
       name,
       path:     result.path,
-      children: result.dirs.map(d => ({ name: d.name, path: d.path, hasDirs: d.has_dirs, children: null, loading: false, expanded: false })),
+      children: result.dirs.map(d => ({ name: d.name, path: d.path, hasDirs: d.has_dirs, tracks: d.tracks, unreadable: d.unreadable, children: null, loading: false, expanded: false })),
       loading:  false,
       expanded: true,
     }
@@ -2510,7 +2555,7 @@ async function expandDirNode(node: DirNode) {
   renderFilesPanel()
   try {
     const result = await api.fs.tree(node.path)
-    node.children = result.dirs.map(d => ({ name: d.name, path: d.path, hasDirs: d.has_dirs, children: null, loading: false, expanded: false }))
+    node.children = result.dirs.map(d => ({ name: d.name, path: d.path, hasDirs: d.has_dirs, tracks: d.tracks, unreadable: d.unreadable, children: null, loading: false, expanded: false }))
     node.expanded  = true
     node.loading   = false
   } catch (e) {
@@ -2543,7 +2588,11 @@ async function loadTracks() {
         result = await api.library.tracks({ ...viewParams(), limit: state.pageSize, offset: state.offset })
       }
     }
-    if (emptiedInPlace(result.total)) { trackLoading.hidden = true; leaveEmptiedView(); return }
+    state.unreadable = { total: 0, files: [] }
+    if (state.sidebarMode === 'files' && state.selectedDirectory && !state.query && !filtersActive()) {
+      try { state.unreadable = await api.library.unreadable(state.selectedDirectory) } catch { /* listed or not, the tracks still show */ }
+    }
+    if (!state.unreadable.total && emptiedInPlace(result.total)) { trackLoading.hidden = true; leaveEmptiedView(); return }
     state.tracks = result.tracks.map(overlayStaged)
     state.total  = result.total
     renderTracks()
@@ -3752,8 +3801,8 @@ trackTbody.addEventListener('click', async (e) => {
   if (search) { openLyricsSearch(Number(search.dataset.lyricsSearch), undefined, refreshAfterEdit); return }
   if (gridActive()) return   // sheet mode: clicks edit cells, they don't select
   const tr = (e.target as HTMLElement).closest<HTMLTableRowElement>('tr')
-  if (!tr) return
-  const id = parseInt(tr.dataset.id!, 10)
+  if (!tr?.dataset.id) return   // the greyed rows of files tggr can't read aren't tracks
+  const id = parseInt(tr.dataset.id, 10)
   const isCheckbox = (e.target as HTMLElement).matches('input[type=checkbox]')
   const cb = tr.querySelector<HTMLInputElement>('input[type=checkbox]')
   const readOnly = new Set(state.tracks.filter(t => t.read_only).map(t => t.id))
