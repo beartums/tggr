@@ -46,6 +46,11 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
           <button type="submit" hidden></button>
         </form>
         <div id="mb-context" class="ma-dim mb-context"></div>
+        <div class="mb-candbar" id="mb-candbar" hidden>
+          <span class="ma-dim" id="mb-candstat"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="mb-match-more" title="Score the next releases in the list (about one a second)">Match more</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="mb-find-more" title="Fetch the next page of releases from MusicBrainz">Find more</button>
+        </div>
         <div id="mb-error" class="review-error" hidden></div>
       </div>
       <div class="fix-confirm-body pr-body">
@@ -105,6 +110,14 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     hasArt(caa(id)).then(ok => { if (match?.release.mb_album_id !== id) return; art = ok ? 'yes' : 'no'; renderCovers(); renderMatch() })
   }
   let cands: MbCandidate[] = [], openId: string | null = null, searchToken = 0
+  // Releases you turned off (⊘): not scored, struck, at the bottom. Scoring keeps
+  // `budget` releases scored among the ones still on, so turning one off scores
+  // the next; Match more raises the budget, Find more fetches the next page.
+  const off = new Set<string>()
+  let budget = 12, step = 12, fetchN = 0, offset = 0, more = false, scoring: string | null = null
+  let lastBy: 'album' | 'artist' | 'track' = 'album'
+  const candBar = $('#mb-candbar'), candStat = $('#mb-candstat')
+  const matchMoreBtn = $<HTMLButtonElement>('#mb-match-more'), findMoreBtn = $<HTMLButtonElement>('#mb-find-more')
   const quality = new Map<string, { quality: number; matched: number; local: number }>()
   const chosen = new Map<number, string | null>()     // track id -> release track key
   const skip = new Set<number>()
@@ -127,7 +140,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
 
   async function search(first = false, by: 'album' | 'artist' | 'track' = 'album') {
     const t = ++searchToken
-    errEl.hidden = true; parkMatch(); openId = null; quality.clear()
+    errEl.hidden = true; parkMatch(); openId = null; quality.clear(); off.clear(); scoring = null; lastBy = by
     goBtn.disabled = true; sumEl.textContent = ''
     candEl.textContent = 'Searching MusicBrainz…'; contextEl.textContent = ''
     try {
@@ -140,29 +153,81 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
         : r.by === 'track' ? `Releases containing “${r.track}”${r.artist ? ` by ${r.artist}` : ''} — ranked by fit`
         : `Releases named “${r.album}”${r.artist ? ` by ${r.artist}` : ''} — ranked by fit`
       cands = r.candidates
+      step = budget = r.score_first ?? 12
+      fetchN = r.fetch ?? 0; offset = r.offset ?? 0; more = !!r.more
       renderCandidates()
-      scoreAll(t)
+      pump(t)
     } catch (e) { candEl.textContent = ''; fail(e) }
   }
 
-  /** Score the top candidates one at a time (MusicBrainz allows ~1 request/s), re-sorting as each lands. */
-  async function scoreAll(t: number) {
-    for (const c of cands.slice(0, 12)) {
-      if (t !== searchToken) return
-      try {
-        const q = await api.lookup.albumScore(ids, c.mb_album_id)
-        if (t !== searchToken) return
-        quality.set(c.mb_album_id, q)
-      } catch { quality.set(c.mb_album_id, { quality: -1, matched: 0, local: localCount }) }
-      renderCandidates()
+  /** Score releases one at a time (MusicBrainz allows ~1 request/s), in list order
+   *  (likely ones first, core/albummatch.py prefer_close), skipping the ones turned
+   *  off, until `budget` of the ones still on are scored. Re-sorts as each lands. */
+  let pumping = false
+  async function pump(t: number) {
+    if (pumping) return
+    pumping = true
+    try {
+      while (t === searchToken) {
+        const on = cands.filter(c => !off.has(c.mb_album_id))
+        if (on.filter(c => quality.has(c.mb_album_id)).length >= budget) break
+        const next = on.find(c => !quality.has(c.mb_album_id))
+        if (!next) break
+        scoring = next.mb_album_id; renderCandidates()
+        try {
+          const q = await api.lookup.albumScore(ids, next.mb_album_id)
+          if (t !== searchToken) return
+          quality.set(next.mb_album_id, q)
+        } catch { quality.set(next.mb_album_id, { quality: -1, matched: 0, local: localCount }) }
+        scoring = null
+      }
+    } finally {
+      pumping = false
+      if (t === searchToken) { scoring = null; renderCandidates() }
     }
   }
+
+  function renderBar() {
+    candBar.hidden = !cands.length
+    const scored = cands.filter(c => quality.has(c.mb_album_id) && !off.has(c.mb_album_id)).length
+    const left = cands.filter(c => !off.has(c.mb_album_id) && !quality.has(c.mb_album_id)).length
+    candStat.textContent = `${cands.length} release${cands.length !== 1 ? 's' : ''} · ${scored} scored` +
+      (off.size ? ` · ${off.size} left out` : '') + (scoring ? ' · scoring…' : '')
+    matchMoreBtn.textContent = `Match ${Math.min(step, left) || step} more`
+    matchMoreBtn.disabled = !left
+    findMoreBtn.hidden = lastBy !== 'album' || !fetchN
+    findMoreBtn.textContent = `Find ${fetchN} more`
+    findMoreBtn.disabled = !more
+    findMoreBtn.title = more ? 'Fetch the next page of releases from MusicBrainz' : 'MusicBrainz has no more releases for this search'
+  }
+
+  matchMoreBtn.addEventListener('click', () => {
+    budget = cands.filter(c => quality.has(c.mb_album_id) && !off.has(c.mb_album_id)).length + step
+    pump(searchToken)
+  })
+  findMoreBtn.addEventListener('click', async () => {
+    const t = searchToken
+    findMoreBtn.disabled = true; findMoreBtn.textContent = 'Finding…'
+    try {
+      const r = await api.lookup.albumSearch(ids, albumEl.value, artistEl.value, 'album', undefined,
+                                              sourceEl.value as 'auto' | 'names' | 'tags', undefined, offset + fetchN)
+      if (t !== searchToken) return
+      const have = new Set(cands.map(c => c.mb_album_id))
+      const fresh = r.candidates.filter(c => !have.has(c.mb_album_id))
+      cands = [...cands, ...fresh]
+      offset = r.offset ?? offset + fetchN; more = !!r.more
+      toast(fresh.length ? `Found ${fresh.length} more release${fresh.length !== 1 ? 's' : ''}` : 'No new releases on that page', 'info')
+      renderCandidates()
+      pump(t)
+    } catch (e) { fail(e); renderBar() }
+  })
 
   const rank = (c: MbCandidate) => quality.get(c.mb_album_id)?.quality ?? -2
 
   function badge(c: MbCandidate): string {
+    if (off.has(c.mb_album_id)) return '<span class="mb-score mb-none">left out</span>'
     const q = quality.get(c.mb_album_id)
-    if (!q) return cands.indexOf(c) < 12 ? '<span class="mb-score mb-none">scoring…</span>' : ''
+    if (!q) return scoring === c.mb_album_id ? '<span class="mb-score mb-none">scoring…</span>' : ''
     if (q.quality < 0) return '<span class="mb-score mb-bad">failed</span>'
     const cls = q.quality >= 0.75 ? 'mb-good' : q.quality >= 0.5 ? 'mb-ok' : 'mb-bad'
     return `<span class="mb-score ${cls}" title="Average match over your ${q.local} tracks">${Math.round(q.quality * 100)}% · ${q.matched}/${q.local} matched</span>`
@@ -175,9 +240,13 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     // Ties (common: every edition fits a few tracks equally): the edition whose
     // track count is closest to yours, then MusicBrainz's order.
     const gap = (c: MbCandidate) => Math.abs((c.tracks ?? 999) - localCount)
-    const sorted = [...cands].sort((a, b) => rank(b) - rank(a) || gap(a) - gap(b) || cands.indexOf(a) - cands.indexOf(b))
+    const isOff = (c: MbCandidate) => off.has(c.mb_album_id) ? 1 : 0
+    const sorted = [...cands].sort((a, b) => isOff(a) - isOff(b) || rank(b) - rank(a) || gap(a) - gap(b) || cands.indexOf(a) - cands.indexOf(b))
+    renderBar()
     candEl.innerHTML = sorted.map(c => `
-      <div class="mb-cand-wrap${c.mb_album_id === openId ? ' mb-open' : ''}" data-id="${esc(c.mb_album_id)}">
+      <div class="mb-cand-wrap${c.mb_album_id === openId ? ' mb-open' : ''}${off.has(c.mb_album_id) ? ' mb-cand-off' : ''}" data-id="${esc(c.mb_album_id)}">
+        <button type="button" class="mb-off-tog" data-off="${esc(c.mb_album_id)}" aria-pressed="${off.has(c.mb_album_id)}"
+          title="${off.has(c.mb_album_id) ? 'Left out: not scored. Click to bring it back.' : 'Not this one: leave it out (not scored; the next release is scored instead)'}">⊘</button>
         <button type="button" class="mb-cand${c.mb_album_id === openId ? ' mb-picked' : ''}" data-id="${esc(c.mb_album_id)}">
           <span class="mb-cand-title">${c.mb_album_id === openId ? '▾' : '▸'} ${esc(c.album)} <span class="ma-dim">· ${esc(c.artist ?? '')}</span>
             ${c.tagged ? '<span class="mb-badge">tagged</span>' : ''}${c.added ? '<span class="mb-badge">just added</span>' : ''}${c.by_disc_id ? '<span class="mb-badge" title="MusicBrainz has this disc ID on the release: an exact match">disc ID</span>' : ''}</span>
@@ -195,6 +264,17 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
   function parkMatch() { if (matchEl.parentElement !== overlay.querySelector('.pr-body')) overlay.querySelector('.pr-body')!.appendChild(matchEl); matchEl.hidden = true }
 
   candEl.addEventListener('click', async (e) => {
+    const tog = (e.target as HTMLElement).closest<HTMLElement>('.mb-off-tog')
+    if (tog) {
+      const id = tog.dataset.off!
+      if (!off.delete(id)) {
+        off.add(id)
+        if (openId === id) { openId = null; match = null; goBtn.disabled = true; sumEl.textContent = '' }
+      }
+      renderCandidates()
+      pump(searchToken)
+      return
+    }
     const b = (e.target as HTMLElement).closest<HTMLElement>('.mb-cand')
     if (!b) return
     const id = b.dataset.id!

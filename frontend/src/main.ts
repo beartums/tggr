@@ -4156,6 +4156,8 @@ const settingsModal     = document.getElementById('settings-sidebar')!
 const lrclibAppIdInput = document.getElementById('setting-lrclib-app-id') as HTMLInputElement
 const lyricsRetryDaysInput = document.getElementById('setting-lyrics-retry-days') as HTMLInputElement
 const trashMaxDaysInput = document.getElementById('setting-trash-max-days') as HTMLInputElement
+const albumFetchInput = document.getElementById('setting-album-fetch') as HTMLInputElement
+const albumScoreInput = document.getElementById('setting-album-score') as HTMLInputElement
 const historyMaxDaysInput = document.getElementById('setting-history-max-days') as HTMLInputElement
 const secretInputs = [...document.querySelectorAll<HTMLInputElement>('[data-secret]')]
 function showSecrets(s: AppSettings) {
@@ -4533,6 +4535,8 @@ async function openSettings() {
     lrclibAppIdInput.value    = s.lrclib_app_id ?? ''
     lyricsRetryDaysInput.value = String(s.lyrics_retry_days ?? 30)
     trashMaxDaysInput.value = String(s.trash_max_days ?? 30)
+    albumFetchInput.value = String(s.album_search_fetch ?? 40)
+    albumScoreInput.value = String(s.album_search_score ?? 12)
     historyMaxDaysInput.value = String(s.history_max_days ?? 90)
     scanExcludeInput.value    = (s.scan_exclude ?? []).join('\n')
     autoScanInput.value       = String(s.auto_scan_minutes ?? 0)
@@ -4818,6 +4822,8 @@ function collectSettings(): Partial<AppSettings> {
     lrclib_app_id:     lrclibAppIdInput.value.trim(),
     lyrics_retry_days: Math.max(0, Math.round(Number(lyricsRetryDaysInput.value) || 0)),
     trash_max_days:    Math.min(3650, Math.max(0, Math.round(Number(trashMaxDaysInput.value) || 0))),
+    album_search_fetch: Math.min(100, Math.max(5, Math.round(Number(albumFetchInput.value) || 40))),
+    album_search_score: Math.min(50, Math.max(1, Math.round(Number(albumScoreInput.value) || 12))),
     history_max_days:  Math.min(3650, Math.max(0, Math.round(Number(historyMaxDaysInput.value) || 0))),
     rename_on_save:    renameOnSaveInput.checked,
     stage_changes:     stageChangesInput.checked,

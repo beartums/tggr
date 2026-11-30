@@ -225,6 +225,8 @@ class AlbumSearch(BaseModel):
     track: Optional[str] = None      # title for by="track"
     source: str = "auto"             # auto (tags; Unknown/missing -> folder names) | names | tags
     release: Optional[str] = None    # a release to put first (one just added to MusicBrainz)
+    limit: Optional[int] = None      # releases to fetch (album search); default: Settings album_search_fetch
+    offset: int = 0                  # Find more: the next page, only new releases, nothing pinned
 
 
 async def _pinned(req: "AlbumSearch", tracks: list[dict]) -> list[dict]:
@@ -324,6 +326,11 @@ def mark_mb_missing(req: MbMissing):
     return {"marked": len(req.track_ids)}
 
 
+def _score_first() -> int:
+    from api.config import _load as load_app_settings
+    return load_app_settings().album_search_score
+
+
 async def _album_search(req: AlbumSearch) -> dict:
     with db() as conn:
         tracks = _selection(conn, req.track_ids)
@@ -343,23 +350,31 @@ async def _album_search(req: AlbumSearch) -> dict:
             raise HTTPException(400, "No track title to search for")
         found = await asyncio.to_thread(mbp.releases_with_recording, title, artist)
         return {"album": album, "artist": artist, "track": title, "by": "track", "source": req.source,
-                "local_tracks": len(tracks), "candidates": found}
+                "local_tracks": len(tracks), "candidates": found, "score_first": _score_first()}
     if req.by == "artist":
         if not artist:
             raise HTTPException(400, "No artist to search for -- type one")
         found = await asyncio.to_thread(_artist_releases, artist, tracks)
-        return {"album": album, "artist": artist, "by": "artist", "source": req.source, "local_tracks": len(tracks), "candidates": found}
+        return {"album": album, "artist": artist, "by": "artist", "source": req.source, "local_tracks": len(tracks),
+                "candidates": found, "score_first": _score_first()}
     pinned = await _pinned(req, tracks)
     if not album and pinned:
         return {"album": album, "artist": artist, "by": "album", "source": req.source,
-                "local_tracks": len(tracks), "candidates": pinned}
+                "local_tracks": len(tracks), "candidates": pinned, "score_first": _score_first()}
     if not album:
         raise HTTPException(400, "No album name to search for -- type one, or try " +
                             ("tags" if req.source == "names" else "folder names" if req.source == "tags" else "naming the folder"))
     # 40, not 15: the obvious edition is often below MusicBrainz's top 15, and
     # prefer_close brings it up into the dozen the dialog scores.
-    found = await asyncio.to_thread(mbp.search_releases, album, artist, 40)
+    from api.config import _load as load_app_settings
+    app = load_app_settings()
+    limit = max(5, min(100, req.limit or app.album_search_fetch))
+    found = await asyncio.to_thread(mbp.search_releases, album, artist, limit, req.offset)
+    page = {"fetch": limit, "offset": req.offset, "more": len(found) >= limit, "score_first": app.album_search_score}
     found = albummatch.prefer_close(found, album, len(tracks))
+    if req.offset:                   # Find more: just the next page
+        return {"album": album, "artist": artist, "by": "album", "source": req.source,
+                "local_tracks": len(tracks), "candidates": found, **page}
     tagged = _common(tracks, "mb_album_id")
     if tagged and _UUID_RE.match(tagged):
         found = [r for r in found if r["mb_album_id"] != tagged]
@@ -371,7 +386,8 @@ async def _album_search(req: AlbumSearch) -> dict:
                              "score": 1.0, "tagged": True})
     ids = {c["mb_album_id"] for c in pinned}
     found = pinned + [c for c in found if c["mb_album_id"] not in ids]
-    return {"album": album, "artist": artist, "by": "album", "source": req.source, "local_tracks": len(tracks), "candidates": found}
+    return {"album": album, "artist": artist, "by": "album", "source": req.source, "local_tracks": len(tracks),
+            "candidates": found, **page}
 
 
 class AlbumMatch(BaseModel):

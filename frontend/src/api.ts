@@ -203,6 +203,8 @@ export interface AppSettings {
   lrclib_app_id: string
   lyrics_retry_days: number
   trash_max_days: number
+  album_search_fetch: number
+  album_search_score: number
   history_max_days: number
   lyrics_view_instrumental: boolean
   lyrics_view_not_found: boolean
@@ -749,9 +751,10 @@ export const api = {
 
   lookup: {
     albumSearch: (trackIds: number[], album?: string, artist?: string, by: 'album' | 'artist' | 'track' = 'album', track?: string,
-                  source: 'auto' | 'names' | 'tags' = 'auto', release?: string) =>
-      request<{ album: string | null; artist: string | null; track?: string; by: string; local_tracks: number; candidates: MbCandidate[] }>(
-        'POST', '/api/lookup/album/search', { track_ids: trackIds, album, artist, by, track, source, release }),
+                  source: 'auto' | 'names' | 'tags' = 'auto', release?: string, offset = 0) =>
+      request<{ album: string | null; artist: string | null; track?: string; by: string; local_tracks: number; candidates: MbCandidate[];
+                fetch?: number; offset?: number; more?: boolean; score_first?: number }>(
+        'POST', '/api/lookup/album/search', { track_ids: trackIds, album, artist, by, track, source, release, offset }),
     discIds: (trackIds: number[]) =>
       request<EditResult & { results: DiscIdResult[]; tracks?: number }>('POST', '/api/lookup/disc-ids', { track_ids: trackIds }),
     mbSeedArtists: (trackIds: number[]) =>

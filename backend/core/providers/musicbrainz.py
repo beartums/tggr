@@ -194,14 +194,17 @@ def _candidate(rel: dict, score: float | None = None) -> dict:
     }
 
 
-def search_releases(album: str | None, artist: str | None, limit: int = 15) -> list[dict]:
-    """Release candidates for an album title and/or artist, best first."""
+def search_releases(album: str | None, artist: str | None, limit: int = 15, offset: int = 0) -> list[dict]:
+    """Release candidates for an album title and/or artist, best first; `offset`
+    pages on (Match album's Find more)."""
     params: dict = {"limit": limit}
+    if offset:
+        params["offset"] = offset
     if album:
         params["release"] = album
     if artist:
         params["artist"] = artist
-    if len(params) == 1:
+    if not album and not artist:
         return []
     try:
         resp = _with_retry(musicbrainzngs.search_releases, **params)

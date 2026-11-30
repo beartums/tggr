@@ -170,6 +170,16 @@ export const APP_HTML = `
       <div class="settings-sect" data-sect="metadata" hidden>
       <p class="settings-hint secrets-note"></p>
       <div class="settings-section">
+        <div class="settings-section-title">Match album</div>
+        <p class="settings-hint">How many MusicBrainz releases an album search fetches, and how many the dialog scores against your tracks at first (about one a second). In the dialog, ⊘ leaves a release out (the next is scored instead), Match more scores the next batch, Find more fetches the next page.</p>
+        <label class="field-label">Releases to fetch
+          <input id="setting-album-fetch" type="number" min="5" max="100" step="1" title="Per search, and per Find more. MusicBrainz returns at most 100 a page." />
+        </label>
+        <label class="field-label">Releases to score at first
+          <input id="setting-album-score" type="number" min="1" max="50" step="1" title="Scored when the dialog opens, and per Match more. Each takes about a second." />
+        </label>
+      </div>
+      <div class="settings-section">
         <div class="settings-section-title">AcoustID</div>
         <p class="settings-hint">Identifies audio by fingerprint — much more accurate than text search. Get a free application API key at <span class="settings-link">acoustid.org</span>.</p>
         <label class="field-label">API Key
