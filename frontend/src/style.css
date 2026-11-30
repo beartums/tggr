@@ -1964,6 +1964,15 @@ button.scan-status[hidden] { display: none; }
 .ef-path { font-weight: 600; overflow-wrap: anywhere; }
 .ef-files { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
 .ef-has .ef-path::after { content: ' · has files'; font-weight: 400; color: var(--warning, #d29922); font-size: 12px; }
+.tr-head, .tr-row { display: grid; grid-template-columns: 1fr 64px 84px 96px; gap: 8px; align-items: baseline; }
+.tr-head { padding: 4px 16px; font-size: 11px; text-transform: uppercase; color: var(--text-dim); border-bottom: 1px solid var(--border-subtle); }
+.tr-head span:not(:first-child), .tr-row span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.tr-list { padding: 0 16px 8px; display: flex; flex-direction: column; }
+.tr-row { text-align: left; background: none; border: 0; border-top: 1px solid var(--border-subtle); padding: 6px 0; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.tr-row:hover { background: var(--bg-hover, rgba(127,127,127,.08)); }
+.tr-off span { opacity: 0.45; text-decoration: line-through; }
+.tr-cut { box-shadow: inset 0 2px 0 var(--danger); }
+.tr-cut .tr-day::before { content: 'cutoff · '; color: var(--danger); text-decoration: none; display: inline-block; }
 /* Clean up → Convert audio */
 .ca-mark { color: var(--accent); }
 .ca-prot { color: var(--warning, #d29922); }

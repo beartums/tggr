@@ -598,6 +598,8 @@ export const api = {
     fingerprintAll: () => request<{ job_id: string | null; tracks: number }>('POST', '/api/library/fingerprints'),
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
     emptyTrash: () => request<{ removed: number; bytes: number }>('POST', '/api/library/trash/empty'),
+    trashItems: () => request<{ items: TrashItem[] }>('GET', '/api/library/trash/items'),
+    discardTrash: (names: string[]) => request<{ removed: number; bytes: number; missing: string[] }>('POST', '/api/library/trash/discard', { names }),
   },
 
   tags: {
@@ -836,3 +838,5 @@ export const api = {
     },
   },
 }
+
+export type TrashItem = { name: string; kind: 'file' | 'folder'; files: number; bytes: number; trashed_at: number }

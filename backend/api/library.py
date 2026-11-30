@@ -659,6 +659,56 @@ def trash_info():
     return {"count": len(files), "bytes": sum(f.stat().st_size for f in files)}
 
 
+def _trash_entry(f: Path) -> dict:
+    """One top-level trash item. trashed_at is st_ctime: a move into the trash
+    keeps the file's mtime (shutil.move copies it across filesystems), but the
+    inode change time is set when it arrives."""
+    st = f.stat()
+    if f.is_dir():
+        inside = [q for q in f.rglob("*") if q.is_file()]
+        return {"name": f.name, "kind": "folder", "files": len(inside),
+                "bytes": sum(q.stat().st_size for q in inside), "trashed_at": st.st_ctime}
+    return {"name": f.name, "kind": "file", "files": 1, "bytes": st.st_size, "trashed_at": st.st_ctime}
+
+
+@router.get("/trash/items")
+def trash_items():
+    """Every top-level trash item, newest first, for choosing what to discard."""
+    trash = settings.config_dir / "trash"
+    if not trash.is_dir():
+        return {"items": []}
+    items = [_trash_entry(f) for f in trash.iterdir() if f.is_file() or f.is_dir()]
+    items.sort(key=lambda i: i["trashed_at"], reverse=True)
+    return {"items": items}
+
+
+class TrashNames(BaseModel):
+    names: list[str]
+
+
+@router.post("/trash/discard")
+def discard_trash(req: TrashNames):
+    """Permanently delete these top-level trash items. Not undoable: History
+    can no longer restore what they held."""
+    trash = settings.config_dir / "trash"
+    removed, freed, missing = 0, 0, []
+    for name in dict.fromkeys(req.names):
+        f = trash / name
+        if not name or "/" in name or "\\" in name or name in (".", "..") or f.parent != trash:
+            raise HTTPException(400, f"not a trash item: {name!r}")
+        if not (f.is_file() or f.is_dir()):
+            missing.append(name)
+            continue
+        e = _trash_entry(f)
+        if f.is_dir():
+            shutil.rmtree(f)
+        else:
+            f.unlink()
+        removed += e["files"]
+        freed += e["bytes"]
+    return {"removed": removed, "bytes": freed, "missing": missing}
+
+
 @router.post("/trash/empty")
 def empty_trash():
     """Permanently delete everything in the trash folder. Not undoable."""

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Trash by date** (Settings → Writing → Trash → **Review by date…**): the
+  trash grouped by the day things went into it, newest first, with each day's
+  size and a running total of that day plus everything older. Click a day to
+  discard it and everything before it (click again to clear), then **Discard**.
+  Discarded files can no longer be restored by Undo. The trash still never
+  empties itself.
 - **Album sources: Deezer and iTunes** (Settings → Album sources; no keys). Each
   album folder is found on them by the strongest evidence first: its
   **barcode** (a CD rip's, or its MusicBrainz release's) or its tracks'

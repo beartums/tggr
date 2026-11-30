@@ -354,6 +354,7 @@ export const APP_HTML = `
         <div class="settings-section-title">Trash</div>
         <p class="settings-hint">Deleted files are moved to a trash folder and can be restored with Undo. Emptying trash frees that space permanently.</p>
         <div id="trash-status" class="acoustid-status"></div>
+        <button id="review-trash-btn" class="btn btn-ghost btn-sm" title="See the trash by day, with sizes, and discard everything before a day you choose">Review by date…</button>
         <button id="empty-trash-btn" class="btn btn-ghost btn-sm">Empty trash</button>
       </div>
       </div>

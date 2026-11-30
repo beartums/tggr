@@ -19,6 +19,7 @@ import { openParseNames } from './parsenames'
 import { openLayoutMove } from './layoutmove'
 import { openDeleteFiles } from './deletefiles'
 import { openEmptyFolders } from './emptyfolders'
+import { openTrashReview } from './trashreview'
 import { openConvertAudio } from './convertaudio'
 import { openMergeAlbums } from './mergealbums'
 import { openCovers, openChangeCover, openBulkCovers } from './covers'
@@ -4506,6 +4507,7 @@ async function openSettings() {
 
 const trashStatusEl = document.getElementById('trash-status')!
 const emptyTrashBtn = document.getElementById('empty-trash-btn') as HTMLButtonElement
+const reviewTrashBtn = document.getElementById('review-trash-btn') as HTMLButtonElement
 
 // Backup: download everything; restore replaces it (then reloads with the backup's preferences).
 document.getElementById('backup-download-btn')!.addEventListener('click', async (e) => {
@@ -4573,10 +4575,13 @@ async function refreshTrashStatus() {
       ? `${count} file${count !== 1 ? 's' : ''} in trash · ${fmtBytes(bytes)}`
       : 'Trash is empty'
     emptyTrashBtn.disabled = count === 0
+    reviewTrashBtn.disabled = count === 0
   } catch {
     trashStatusEl.textContent = ''
   }
 }
+
+reviewTrashBtn.addEventListener('click', () => openTrashReview(refreshTrashStatus))
 
 emptyTrashBtn.addEventListener('click', async () => {
   if (!confirm('Permanently delete all files in the trash? This cannot be undone.')) return
