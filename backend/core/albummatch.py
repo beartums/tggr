@@ -190,3 +190,31 @@ def tags_for(release: dict, mb: dict | None, original_year: bool = True) -> dict
             "composer": mb.get("composer"),
         }.items() if v})
     return tags
+
+
+def prefer_close(cands: list[dict], album: str | None, local_count: int) -> list[dict]:
+    """
+    Order release candidates so the likely ones are scored first: the dialog
+    fetches and scores only the first dozen (MusicBrainz allows ~1 request/s),
+    and MusicBrainz's own search order puts compilations, live albums and
+    other editions ahead of the obvious one.
+
+    Close = the name is nearly the album's (similarity >= 0.8, case and
+    punctuation ignored) and the track count is within max(2, 20 %) of yours.
+    Close ones come first, nearest track count first; then the rest by a blend
+    of name similarity and track-count fit; ties keep MusicBrainz's order.
+    """
+    from difflib import SequenceMatcher
+    want = _norm(album)
+    slack = max(2, round(local_count * 0.2))
+
+    def key(ic):
+        i, c = ic
+        name = SequenceMatcher(None, want, _norm(c.get("album"))).ratio() if want else 0.0
+        n = c.get("tracks")
+        gap = abs(n - local_count) if isinstance(n, int) and n > 0 else 999
+        close = name >= 0.8 and gap <= slack
+        fit = 1 - min(gap / max(local_count, 1), 1)
+        return (not close, gap if close else 0, -(0.6 * name + 0.4 * fit), i)
+
+    return [c for _, c in sorted(enumerate(cands), key=key)]

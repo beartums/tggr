@@ -356,7 +356,10 @@ async def _album_search(req: AlbumSearch) -> dict:
     if not album:
         raise HTTPException(400, "No album name to search for -- type one, or try " +
                             ("tags" if req.source == "names" else "folder names" if req.source == "tags" else "naming the folder"))
-    found = await asyncio.to_thread(mbp.search_releases, album, artist)
+    # 40, not 15: the obvious edition is often below MusicBrainz's top 15, and
+    # prefer_close brings it up into the dozen the dialog scores.
+    found = await asyncio.to_thread(mbp.search_releases, album, artist, 40)
+    found = albummatch.prefer_close(found, album, len(tracks))
     tagged = _common(tracks, "mb_album_id")
     if tagged and _UUID_RE.match(tagged):
         found = [r for r in found if r["mb_album_id"] != tagged]

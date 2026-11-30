@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Match album tries the likely releases first**: candidates whose name is
+  close to the album's (case, punctuation and bracketed edition notes ignored)
+  and whose track count is within 20 % (at least 2) of yours are scored first,
+  nearest track count first; the search now looks at 40 MusicBrainz results,
+  not 15, so the obvious edition isn't missed.
+- **Disk meter colours**: white below 80 %, yellow from 80 %, red from 90 %;
+  the bar and percent are one larger click target (opens Trash and History).
 - **Trash by date** (Settings → Writing → Trash → **Review by date…**): the
   trash grouped by the day things went into it, newest first, with each day's
   size and a running total of that day plus everything older. Click a day to

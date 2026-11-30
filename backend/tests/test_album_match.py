@@ -100,7 +100,7 @@ def test_match_then_stage_chosen_fields(client, lib, monkeypatch):
 
 def test_search_puts_the_tagged_release_first(client, lib, monkeypatch):
     monkeypatch.setattr(mbp, "get_release", lambda _id: RELEASE)
-    monkeypatch.setattr(mbp, "search_releases", lambda album, artist: [
+    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15: [
         {"mb_album_id": "x-other", "album": album, "artist": artist, "tracks": 17, "score": 1.0},
         {"mb_album_id": REL_ID, "album": album, "artist": artist, "tracks": 3, "score": 0.9}])
     a = _insert(lib / "Shared" / "x" / "1.mp3", album="Abbey Road", artist="The Beatles", mb_album_id=REL_ID)
@@ -158,7 +158,7 @@ def test_names_from_path(tmp_path):
 
 def test_search_uses_folder_names_for_unknown_tags(client, lib, monkeypatch):
     calls = []
-    monkeypatch.setattr(mbp, "search_releases", lambda album, artist: calls.append((album, artist)) or [])
+    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15: calls.append((album, artist)) or [])
     d = lib / "Shared" / "Leslie Fish" / "Sea of Dreams"
     a = _insert(d / "01 Tam Lin.flac", title="Track 1", album="Unknown Album", artist="Unknown Artist")
     r = client.post("/api/lookup/album/search", json={"track_ids": [a]}).json()
@@ -287,3 +287,20 @@ def test_albums_count_tracks_failing_each_dot_check(client, lib):
     assert q["missing_title"] == 1 and q["missing_genre"] == 2 and "missing_album_artist" not in q
     tile = next(a for a in client.get("/api/library/albums").json() if a["album"] == "A")
     assert tile["quality"]["missing_title"] == 1 and tile["track_count"] == 2
+
+
+def test_prefer_close_orders_likely_releases_first():
+    from core.albummatch import prefer_close
+    cands = [
+        {"mb_album_id": "best-of", "album": "The Very Best of Tracy Chapman", "tracks": 18},
+        {"mb_album_id": "live", "album": "Tracy Chapman Live", "tracks": 14},
+        {"mb_album_id": "deluxe", "album": "Tracy Chapman (Deluxe Edition)", "tracks": 22},
+        {"mb_album_id": "orig", "album": "Tracy Chapman", "tracks": 11},
+        {"mb_album_id": "orig-12", "album": "Tracy Chapman", "tracks": 12},
+        {"mb_album_id": "unknown", "album": "Tracy Chapman", "tracks": None},
+    ]
+    order = [c["mb_album_id"] for c in prefer_close(cands, "Tracy Chapman", 11)]
+    assert order[:2] == ["orig", "orig-12"]           # close name, nearest track count first
+    assert order.index("deluxe") < order.index("best-of")   # brackets ignored: same name, more tracks
+    assert order.index("unknown") > order.index("orig-12")  # no track count: not "close"
+    assert prefer_close(cands, None, 11)[0]["mb_album_id"] in {"orig"}   # no album name: track fit only
