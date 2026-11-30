@@ -89,15 +89,10 @@ def read_folder(directory: str) -> tuple[Path, str, bytes] | None:
     return p, _MIME.get(p.suffix.lower(), "image/jpeg"), p.read_bytes()
 
 
-def _trash_dir() -> Path:
-    d = settings.config_dir / "trash"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
 def _trash(p: Path) -> None:
-    from core import integrations; integrations.changed(p)   # Navidrome/MA rescan, debounced
-    shutil.move(str(p), str(_trash_dir() / f"cover_{uuid.uuid4().hex[:8]}_{p.name}"))
+    from core import integrations, trash
+    integrations.changed(p)   # Navidrome/MA rescan, debounced
+    trash.move_in(p, f"cover_{uuid.uuid4().hex[:8]}_{p.name}")
 
 
 def write_folder(conn, directory: str, mime: str, data: bytes, size: int = 0) -> Path:
@@ -183,7 +178,8 @@ def act(conn, directory: str, rows: list, action: str, folder_size: int = 0, emb
             out["note"] = "no track has cover art"
             return out
         mime, data = embedded[0][1]        # one copy kept in the trash
-        (_trash_dir() / f"cover_{uuid.uuid4().hex[:8]}_{Path(directory).name}{_EXT.get(mime, '.jpg')}").write_bytes(data)
+        from core import trash
+        trash.path_for(f"cover_{uuid.uuid4().hex[:8]}_{Path(directory).name}{_EXT.get(mime, '.jpg')}").write_bytes(data)
         rows = [r for r, _ in embedded]
         each(clear_track)
     elif action == "shrink":

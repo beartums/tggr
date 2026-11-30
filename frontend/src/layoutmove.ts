@@ -1,6 +1,8 @@
 // Move to layout: the selected files as their layout would file them -- the
 // final folders and names, each moved file showing where it comes from on
 // hover -- then OK stages exactly that (backend: /api/tags/reorganize).
+// Move to library is the same dialog with a target library picked first: the
+// files keep their folders under it, or take its layout.
 import { api } from './api'
 import { toast } from './toast'
 import { esc } from './util'
@@ -9,16 +11,30 @@ import { errText, missingText, shortPath } from './staged'
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/'))
 const nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 
-export function openLayoutMove(ids: number[], stageChanges: boolean, onDone: (staged: boolean) => Promise<void>) {
+type Library = { name: string; path: string }
+
+export function openLayoutMove(ids: number[], stageChanges: boolean, onDone: (staged: boolean) => Promise<void>,
+                               libraries?: Library[]) {
+  const toLib = !!libraries
+  const what = toLib ? 'Move to library' : 'Move to layout'
   const overlay = document.createElement('div')
   overlay.className = 'fix-confirm-overlay'
   overlay.innerHTML = `
-    <div class="fix-confirm-modal pr-modal" role="dialog" aria-label="Move to layout">
+    <div class="fix-confirm-modal pr-modal" role="dialog" aria-label="${what}">
       <div class="fix-confirm-header">
-        <span class="fix-confirm-title">Move to layout · ${ids.length.toLocaleString()} track${ids.length !== 1 ? 's' : ''}</span>
+        <span class="fix-confirm-title">${what} · ${ids.length.toLocaleString()} track${ids.length !== 1 ? 's' : ''}</span>
         <button class="btn btn-ghost btn-icon fix-confirm-close" aria-label="Close">✕</button>
       </div>
-      <div class="pr-summary" id="lm-summary">Working out where each file goes…</div>
+      ${toLib ? `<div class="pr-controls lm-libs">
+        <span class="ma-dim">To</span>
+        ${libraries!.map(l => `<button type="button" class="tog" data-lib="${esc(l.path)}" aria-pressed="false" title="${esc(l.path)}">${esc(l.name)}</button>`).join('')}
+      </div>
+      <div class="pr-controls lm-arrange">
+        <span class="ma-dim">Arrange</span>
+        <button type="button" class="tog" data-arrange="keep" aria-pressed="true" title="Same folders and file names as now, under the new library">Keep folders</button>
+        <button type="button" class="tog" data-arrange="layout" aria-pressed="false" title="Where the new library’s layout puts each file (a group’s layout still wins)">Use its layout</button>
+      </div>` : ''}
+      <div class="pr-summary" id="lm-summary">${toLib ? 'Pick the library to move them to.' : 'Working out where each file goes…'}</div>
       <div class="fix-confirm-body pr-body"><div id="lm-tree" class="lm-tree"></div>
         <div id="lm-extras" class="lm-extras"></div>
         <div id="lm-errors" class="ma-clashes"></div></div>
@@ -50,7 +66,32 @@ export function openLayoutMove(ids: number[], stageChanges: boolean, onDone: (st
     b.closest('.lm-xf')!.classList.toggle('lm-xf-off', !on)
   })
 
-  api.tags.refilePreview(ids).then(r => {
+  let library: string | undefined, arrange: 'keep' | 'layout' = 'keep', token = 0
+  const target = () => toLib ? { library, arrange } : undefined
+  if (toLib) {
+    overlay.querySelector('.lm-libs')!.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-lib]')
+      if (!b) return
+      library = b.dataset.lib!
+      overlay.querySelectorAll('[data-lib]').forEach(x => x.setAttribute('aria-pressed', String(x === b)))
+      load()
+    })
+    overlay.querySelector('.lm-arrange')!.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-arrange]')
+      if (!b) return
+      arrange = b.dataset.arrange as 'keep' | 'layout'
+      overlay.querySelectorAll('[data-arrange]').forEach(x => x.setAttribute('aria-pressed', String(x === b)))
+      if (library) load()
+    })
+  }
+
+  const load = () => {
+  const t = ++token
+  okBtn.disabled = true
+  $('#lm-summary').textContent = 'Working out where each file goes…'
+  $('#lm-tree').innerHTML = ''; extrasEl.innerHTML = ''; $('#lm-errors').innerHTML = ''
+  api.tags.refilePreview(ids, target()).then(r => {
+    if (t !== token) return
     // Final state: one block per destination folder, its files as they'll be named.
     const byDir = new Map<string, { from: string; to: string }[]>()
     for (const m of r.moves) {
@@ -94,21 +135,24 @@ export function openLayoutMove(ids: number[], stageChanges: boolean, onDone: (st
     ].filter(Boolean).join(' · ') + (n ? ' — hover a file to see where it is now' : '')
     okBtn.disabled = n === 0
   }).catch(e => {
-    $('#lm-summary').innerHTML = `<span class="pr-bad">${esc(errText(e))}</span>`
+    if (t === token) $('#lm-summary').innerHTML = `<span class="pr-bad">${esc(errText(e))}</span>`
   })
+  }
+  if (!toLib) load()
 
   okBtn.addEventListener('click', async () => {
     okBtn.disabled = true
     try {
-      const res = await api.tags.refile(ids, bring)
+      const res = await api.tags.refile(ids, bring, target())
       const errNote = res.errors.length ? ` — ${res.errors.length} left where they are` : ''
+      const where = toLib ? `to ${libraries!.find(l => l.path === library)?.name ?? 'the library'}` : 'to the layout'
       if (res.missing) toast(`Nothing written: ${missingText(res.errors)}`, 'error')
-      else if (res.staged) toast(`Staged moving ${res.planned} file${res.planned !== 1 ? 's' : ''} to the layout — Review to write${errNote}`, 'info')
-      else toast(`Moved ${res.moved} file${res.moved !== 1 ? 's' : ''} to the layout${errNote}`, res.moved ? 'success' : 'error')
+      else if (res.staged) toast(`Staged moving ${res.planned} file${res.planned !== 1 ? 's' : ''} ${where} — Review to write${errNote}`, 'info')
+      else toast(`Moved ${res.moved} file${res.moved !== 1 ? 's' : ''} ${where}${errNote}`, res.moved ? 'success' : 'error')
       close()
       await onDone(res.staged)
     } catch (e) {
-      toast(`Move to layout failed: ${errText(e)}`, 'error'); okBtn.disabled = false
+      toast(`${what} failed: ${errText(e)}`, 'error'); okBtn.disabled = false
     }
   })
 }

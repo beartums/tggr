@@ -601,7 +601,7 @@ export const api = {
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
     emptyTrash: () => request<{ removed: number; bytes: number }>('POST', '/api/library/trash/empty'),
     trashItems: () => request<{ items: TrashItem[] }>('GET', '/api/library/trash/items'),
-    disk: () => request<{ total: number; used: number; free: number; trash_bytes: number; db_bytes: number }>('GET', '/api/library/disk'),
+    disk: () => request<{ total: number; used: number; free: number; trash_bytes: number; old_trash_bytes?: number; db_bytes: number }>('GET', '/api/library/disk'),
     discardTrash: (names: string[]) => request<{ removed: number; bytes: number; missing: string[] }>('POST', '/api/library/trash/discard', { names }),
   },
 
@@ -638,12 +638,13 @@ export const api = {
     rename: (req: BulkRenameRequest & { exclude: number[] }) =>
       request<{ planned: number; skipped: number; staged: boolean; moved: number; errors: WriteError[] }>(
         'POST', '/api/tags/rename', req),
-    refilePreview: (trackIds: number[]) =>
+    // target: Move to library (a library root, and keep folders or use its layout)
+    refilePreview: (trackIds: number[], target?: { library?: string; arrange: 'keep' | 'layout' }) =>
       request<{ moves: { id: number; from: string; to: string }[]; in_place: number; errors: WriteError[]; folders: ExtrasFolder[] }>(
-        'POST', '/api/tags/reorganize', { track_ids: trackIds, preview: true }),
-    refile: (trackIds: number[], extras: Record<string, boolean> = {}) =>
+        'POST', '/api/tags/reorganize', { track_ids: trackIds, preview: true, ...(target ?? {}) }),
+    refile: (trackIds: number[], extras: Record<string, boolean> = {}, target?: { library?: string; arrange: 'keep' | 'layout' }) =>
       request<{ planned: number; moved: number; staged: boolean; errors: WriteError[]; missing?: number }>(
-        'POST', '/api/tags/reorganize', { track_ids: trackIds, extras }),
+        'POST', '/api/tags/reorganize', { track_ids: trackIds, extras, ...(target ?? {}) }),
     moveTo: (trackIds: number[], folder: string) =>
       request<{ planned: number; moved: number; staged: boolean; errors: WriteError[]; missing?: number }>(
         'POST', '/api/tags/move-to', { track_ids: trackIds, folder }),
@@ -842,4 +843,4 @@ export const api = {
   },
 }
 
-export type TrashItem = { name: string; kind: 'file' | 'folder'; files: number; bytes: number; trashed_at: number }
+export type TrashItem = { name: string; label?: string; kind: 'file' | 'folder'; files: number; bytes: number; trashed_at: number }

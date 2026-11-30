@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **The trash is on the music share** (`.tggr-trash` beside the libraries;
+  `TGGR_TRASH_DIR` overrides): deleting, converting or undoing is a rename in
+  the one mount, not a copy onto the config volume, and there's room. Each item's
+  name starts with when it was trashed (SMB can't be trusted for that). The old
+  `<config>/trash` is listed, aged and discarded with it until it's empty.
+  Backups no longer include the trash; restoring an older backup puts its trash
+  back where its History expects it.
+- **Move to library…** (Files menu): move the selected files into another
+  library, keeping their folders and names or using that library's layout. Same
+  preview as Move to layout (final folders, hover for where each file is now,
+  the albums' covers and other files brought along), staged for Review.
+- **Match album tries the likely releases first**: candidates whose name is
+  close to the album's (case, punctuation and bracketed edition notes ignored)
+  and whose track count is within 20 % (at least 2) of yours are scored first,
+  nearest track count first; the search now looks at 40 MusicBrainz results,
+  not 15, so the obvious edition isn't missed.
+- **Disk meter colours**: white below 80 %, yellow from 80 %, red from 90 %;
+  the bar and percent are one larger click target (opens Trash and History).
 - **Trash by date** (Settings → Writing → Trash → **Review by date…**): the
   trash grouped by the day things went into it, newest first, with each day's
   size and a running total of that day plus everything older. Click a day to

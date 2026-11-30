@@ -106,11 +106,9 @@ def convert_one(src: str) -> tuple[str, str]:
     finally:
         if tmp.exists():
             tmp.unlink()
-    trash = settings.config_dir / "trash"
-    trash.mkdir(parents=True, exist_ok=True)
-    to_trash = trash / f"converted_{uuid.uuid4().hex[:8]}_{s.name}"
+    from core import trash
     try:
-        shutil.move(src, str(to_trash))
+        to_trash = trash.move_in(src, f"converted_{uuid.uuid4().hex[:8]}_{s.name}")
     except OSError as exc:
         out.unlink(missing_ok=True)
         raise ConvertError(f"couldn't move the original to the trash: {exc}")

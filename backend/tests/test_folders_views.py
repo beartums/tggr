@@ -187,7 +187,7 @@ def test_move_files_into_a_folder(client, lib):
     client.post("/api/staged/apply", json={})
     assert (target / "01 t.mp3").exists() and (target / "02 t.mp3").exists()
     assert not (target / "cover.jpg").exists()   # another album's folder: its cover isn't ours
-    assert not src.exists() and [p.name.endswith("_cover.jpg") for p in (settings.config_dir / "trash").iterdir()] == [True]
+    assert not src.exists() and [p.name.endswith("_cover.jpg") for p in __import__("core.trash", fromlist=["x"]).trash_dir().iterdir()] == [True]
 
 
 def test_move_files_into_a_folder_validation(client, lib):

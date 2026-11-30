@@ -2,8 +2,9 @@
 Backup and restore: what tggr keeps, in one zip, all of it or the parts you pick.
 
     tggr-backup.json   what this is: app, version, when, which parts, the interface preferences
-    data:        library.db (an SQLite online-backup snapshot) and trash/... (what
-                 History's undo puts back)
+    data:        library.db (an SQLite online-backup snapshot). The trash is not
+                 included: it lives on the music share (core/trash.py). Restoring
+                 an older backup's trash/ puts it back in <config>/trash.
     settings:    settings.json, as stored (API keys stay encrypted: restoring it
                  needs the same TGGR_SECRET_KEY)
     prefs:       the browser's interface preferences (in the manifest)
@@ -91,11 +92,8 @@ def make_backup(req: BackupRequest, background: BackgroundTasks):
         if "data" in parts:
             _snapshot_db(tmp / "library.db")
             z.write(tmp / "library.db", "library.db")
-            trash = settings.config_dir / "trash"
-            if trash.is_dir():
-                for f in sorted(trash.iterdir()):
-                    if f.is_file():
-                        z.write(f, f"trash/{f.name}")
+            # The trash is not in the backup: it lives on the music share now
+            # (core/trash.py), and History's undo reads it there.
         if "settings" in parts and settings.settings_file.exists():
             z.write(settings.settings_file, "settings.json")
         if "environment" in parts:
@@ -167,15 +165,18 @@ async def restore_backup(file: UploadFile = File(...), parts: str = Form("data,s
                     dst.close()
                     src.close()
                 init_db()                                       # an older backup gets today's columns
+                # An older backup carries trash/ (the old <config>/trash, which its
+                # History points at): put it back there. The share's trash is untouched.
                 trash = settings.config_dir / "trash"
-                if trash.is_dir():
-                    shutil.rmtree(trash)
-                trash.mkdir(parents=True, exist_ok=True)
-                for n in names:
-                    if n.startswith("trash/") and not n.endswith("/"):
-                        name = Path(n).name                     # flat; never a path out of trash/
-                        if name and name not in (".", ".."):
-                            (trash / name).write_bytes(z.read(n))
+                olds = [n for n in names if n.startswith("trash/") and not n.endswith("/")]
+                if olds:
+                    if trash.is_dir():
+                        shutil.rmtree(trash)
+                    trash.mkdir(parents=True, exist_ok=True)
+                for n in olds:
+                    name = Path(n).name                         # flat; never a path out of trash/
+                    if name and name not in (".", ".."):
+                        (trash / name).write_bytes(z.read(n))
             if settings_json is not None:
                 settings.settings_file.write_bytes(settings_json)
     finally:

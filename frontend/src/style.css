@@ -1610,10 +1610,14 @@ button.scan-status[hidden] { display: none; }
 .status-sel { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--accent); }
 .status-sel:empty { display: none; }
 .status-sel .btn-link { font-size: 12px; margin-left: 6px; }
-.status-disk { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; padding: 0; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
-.status-disk-bar { width: 48px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
-.status-disk-bar > span { display: block; height: 100%; width: 0; background: var(--text-muted); }
-.status-disk.disk-warn .status-disk-bar > span { background: var(--warning, #d29922); }
+/* Config disk meter: white below 80 %, yellow from 80 %, red from 90 %. The whole
+   thing (bar + percent, padded) is the click target. */
+.status-disk { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; border-radius: 4px; padding: 2px 6px; margin: -2px -6px; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
+.status-disk:hover { background: var(--bg-hover, rgba(127,127,127,.12)); color: var(--text); }
+.status-disk-bar { width: 56px; height: 7px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.status-disk-bar > span { display: block; height: 100%; width: 0; background: var(--text); }
+.status-disk.disk-warn .status-disk-bar > span { background: #e3b341; }
+.status-disk.disk-warn .status-disk-pct { color: #e3b341; }
 .status-disk.disk-full .status-disk-bar > span { background: var(--danger); }
 .status-disk.disk-full .status-disk-pct { color: var(--danger); font-weight: 600; }
 
@@ -1960,6 +1964,8 @@ button.scan-status[hidden] { display: none; }
 .df-kept { opacity: 0.5; }
 /* Clean up → Empty folders */
 .ef-libs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lm-libs, .lm-arrange { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lm-libs > .ma-dim, .lm-arrange > .ma-dim { min-width: 56px; }
 .ef-list { padding: 4px 16px 8px; display: flex; flex-direction: column; gap: 2px; }
 .ef-row { display: flex; gap: 10px; align-items: flex-start; text-align: left; background: none; border: 0; border-top: 1px solid var(--border-subtle); padding: 6px 0; color: inherit; font: inherit; cursor: pointer; }
 .ef-row:hover { background: var(--bg-hover, rgba(127,127,127,.08)); }

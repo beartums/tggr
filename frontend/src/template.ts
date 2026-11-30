@@ -352,7 +352,7 @@ export const APP_HTML = `
       </div>
       <div class="settings-section" id="settings-trash">
         <div class="settings-section-title">Trash and History</div>
-        <p class="settings-hint">Deleted files are moved to a trash folder and can be restored with Undo. Emptying trash frees that space permanently. Both are trimmed automatically to the ages below (0 = keep forever); discarded trash can no longer be restored by Undo.</p>
+        <p class="settings-hint">Deleted files are moved to a trash folder on the music share (.tggr-trash, beside the libraries) and can be restored with Undo. Emptying trash frees that space permanently. Both are trimmed automatically to the ages below (0 = keep forever); discarded trash can no longer be restored by Undo.</p>
         <label class="field-label">Discard trash after (days)
           <input id="setting-trash-max-days" type="number" min="0" max="3650" step="1" title="Trash items older than this are deleted for good, at startup and every 6 hours. 0 = never: the trash grows until you empty it." />
         </label>
@@ -475,6 +475,7 @@ export const APP_HTML = `
                 <button id="covers-btn" class="ib-mi" type="button" role="menuitem" title="Move, copy or delete cover art between the album folder (cover.jpg) and the tracks">Covers…</button>
                 <button id="merge-albums-btn" class="ib-mi" type="button" role="menuitem" title="Make the selected tracks one album: tags, disc numbers, optionally one folder — previewed, then staged">Merge albums…</button>
                 <button id="layout-move-btn" class="ib-mi" type="button" role="menuitem" title="Move the selected files to where their layout puts them — shows the final folders and names first">Move to layout…</button>
+                <button id="library-move-btn" class="ib-mi" type="button" role="menuitem" title="Move the selected files into another library — keep their folders or use that library’s layout; shows the result first">Move to library…</button>
                 <button id="bulk-rename-btn" class="ib-mi" type="button" role="menuitem" title="Rename the selected files with search &amp; replace (regex, captures, counters) — previewed, then staged">Rename files…</button>
                 <button id="lyrics-group-btn" class="ib-mi" type="button" role="menuitem" title="Put the selection in groups, or take it out (a group can set a layout and turn Quality checks off)">Groups…</button>
                 <hr>

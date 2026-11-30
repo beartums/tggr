@@ -5,8 +5,7 @@ Run at startup and every few hours (core/tasks.py retention_loop). Without it
 the trash grew until the config volume was full and every write failed with
 "database or disk is full" (2026-11-30).
 
-A trash item's age is from st_ctime, when it arrived in the trash (a move keeps
-the file's own mtime). Discarding trash breaks Undo for the History entries that
+A trash item's age is the time stamped on its name (core/trash.py). Discarding trash breaks Undo for the History entries that
 would restore from it, exactly as Empty trash always has.
 """
 from __future__ import annotations
@@ -21,12 +20,13 @@ DAY = 86400
 
 def trash_entry(f) -> dict:
     """One top-level trash item: name, kind, files, bytes, trashed_at."""
-    st = f.stat()
+    from core import trash
+    at = trash.trashed_at(f)
+    base = {"name": f.name, "label": trash.display_name(f.name), "trashed_at": at}
     if f.is_dir():
         inside = [q for q in f.rglob("*") if q.is_file()]
-        return {"name": f.name, "kind": "folder", "files": len(inside),
-                "bytes": sum(q.stat().st_size for q in inside), "trashed_at": st.st_ctime}
-    return {"name": f.name, "kind": "file", "files": 1, "bytes": st.st_size, "trashed_at": st.st_ctime}
+        return {**base, "kind": "folder", "files": len(inside), "bytes": sum(q.stat().st_size for q in inside)}
+    return {**base, "kind": "file", "files": 1, "bytes": f.stat().st_size}
 
 
 def remove_trash_item(f) -> dict:
@@ -40,14 +40,14 @@ def remove_trash_item(f) -> dict:
 
 def purge_trash(days: int, now: float | None = None) -> dict:
     """Remove trash items that arrived more than `days` days ago. 0 = none."""
-    trash = settings.config_dir / "trash"
+    from core import trash
     removed, freed = 0, 0
-    if days <= 0 or not trash.is_dir():
+    if days <= 0:
         return {"removed": 0, "bytes": 0}
     cutoff = (now or time.time()) - days * DAY
-    for f in list(trash.iterdir()):
+    for f in trash.items():
         try:
-            if (f.is_file() or f.is_dir()) and f.stat().st_ctime < cutoff:
+            if trash.trashed_at(f) < cutoff:
                 e = remove_trash_item(f)
                 removed += e["files"]
                 freed += e["bytes"]

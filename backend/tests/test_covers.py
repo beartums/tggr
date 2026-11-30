@@ -79,7 +79,7 @@ def test_move_copy_delete(client, lib):
 
     r = post(_ids(folder), "delete_tracks")["albums"][0]
     assert r["tracks"] == 2 and all(read_cover(p) is None for p in folder.glob("*.mp3"))
-    assert len(list((settings.config_dir / "trash").glob("cover_*"))) == 2     # the folder file + one track copy
+    assert len(list(__import__("core.trash", fromlist=["x"]).trash_dir().glob("*cover_*"))) == 2     # the folder file + one track copy
 
     issues = client.get("/api/library/issues").json()
     assert issues["covers_none"]["tracks"] == 2 and issues["covers_no_tracks"]["tracks"] == 4

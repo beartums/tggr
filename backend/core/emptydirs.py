@@ -60,7 +60,7 @@ def find(roots: list[str]) -> list[dict]:
 def delete(dirs: list[str], roots: list[str]) -> tuple[list[dict], list[dict]]:
     """Trash each folder (still trackless); returns (moved [{src, dst}], errors)."""
     roots = [os.path.normpath(r) for r in roots]
-    trash = settings.config_dir / "trash"
+    from core import trash
     moved, errors = [], []
     for d in dirs:
         d = os.path.normpath(d)
@@ -76,9 +76,7 @@ def delete(dirs: list[str], roots: list[str]) -> tuple[list[dict], list[dict]]:
             continue
         try:
             if any(os.scandir(d)):
-                trash.mkdir(parents=True, exist_ok=True)
-                to = trash / f"folder_{uuid.uuid4().hex[:8]}_{Path(d).name}"
-                shutil.move(d, str(to))
+                to = trash.move_in(d, f"folder_{uuid.uuid4().hex[:8]}_{Path(d).name}")
                 moved.append({"src": d, "dst": str(to)})
             else:
                 os.rmdir(d)

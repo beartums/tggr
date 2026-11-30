@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -221,6 +223,11 @@ class Reorganize(BaseModel):
     track_ids: list[int]
     preview: bool = False           # list the moves, stage nothing
     extras: dict[str, bool] = {}    # source folder -> bring its other files (default: when the whole album moves)
+    # Move to library: file into this library root instead of the file's own.
+    # arrange "keep" = the same folders and names as now, under the new library;
+    # "layout" = where that library's layout puts it (groups' layouts still win).
+    library: Optional[str] = None
+    arrange: str = "keep"
 
 
 @router.post("/reorganize")
@@ -248,6 +255,13 @@ def reorganize(req: Reorganize):
     layouts = Layouts()
     roots = layouts.roots
     errors = []
+    target = None
+    if req.library is not None:
+        target = next((r for r in roots if str(r) == os.path.normpath(req.library)), None)
+        if target is None:
+            raise HTTPException(400, "not a library: " + req.library)
+        if req.arrange not in ("keep", "layout"):
+            raise HTTPException(400, "arrange: keep or layout")
     with db() as conn:
         rows = _rows(conn, req.track_ids)
         found = {r["id"] for r in rows}
@@ -262,10 +276,14 @@ def reorganize(req: Reorganize):
                 errors.append({"id": row["id"], "name": name, "error": "its folder is staged to move -- write that first"})
                 continue
             try:
-                dest = staging.plan_path(
-                    row, staging.effective(row, pending.get(row["id"])),
-                    layouts.template(row["path"], assigned.get(row["id"], [])), roots, layouts.rules,
-                )
+                if target is None:
+                    dest = staging.plan_path(
+                        row, staging.effective(row, pending.get(row["id"])),
+                        layouts.template(row["path"], assigned.get(row["id"], [])), roots, layouts.rules,
+                    )
+                else:
+                    dest = _in_library(row, target, req.arrange, roots, layouts,
+                                       staging.effective(row, pending.get(row["id"])), assigned.get(row["id"], []))
             except (staging.PlanError, grp.LayoutConflict) as exc:
                 errors.append({"id": row["id"], "name": name, "error": str(exc)})
                 continue
@@ -293,7 +311,8 @@ def reorganize(req: Reorganize):
                        for p in extras.plan(went, left, staging.occupied(conn, went)) if p.items]
             return {"moves": [{"id": r["id"], "from": r["path"], "to": d} for r, d in moves],
                     "in_place": len(in_place), "errors": errors, "folders": folders}
-        step = staging.Step(conn, f"Move {len(moves)} file{'s' if len(moves) != 1 else ''} to the layout")
+        where = f"to {target.name}" if target is not None else "to the layout"
+        step = staging.Step(conn, f"Move {len(moves)} file{'s' if len(moves) != 1 else ''} {where}")
         for row in in_place:
             staging.stage(conn, row, new_path=None, step=step)
         for row, dest in moves:
@@ -303,6 +322,19 @@ def reorganize(req: Reorganize):
     moved = 0 if res["staged"] else res["applied"]
     return {"planned": len(moves), "moved": moved, "errors": errors + res.get("errors", []),
             "staged": res["staged"], "missing": res.get("missing", 0)}
+
+
+def _in_library(row, target: Path, arrange: str, roots, layouts, tags: dict, groups: list) -> str:
+    """Where a file goes in another library: its path relative to its own
+    library, under `target` ("keep"), or where target's layout puts it."""
+    from core.fileops import root_for
+    if arrange == "keep":
+        own = root_for(row["path"], roots)
+        if own is None:
+            raise staging.PlanError("not inside a library root")
+        return str(target / Path(row["path"]).relative_to(own))
+    there = {**dict(row), "path": str(target / row["filename"])}   # as if already in target
+    return staging.plan_path(there, tags, layouts.template(there["path"], groups), roots, layouts.rules)
 
 
 class MoveTo(BaseModel):

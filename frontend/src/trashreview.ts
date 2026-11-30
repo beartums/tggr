@@ -74,7 +74,7 @@ export async function openTrashReview(onDone: () => Promise<void>) {
       : 'The trash is empty.'
     listEl.innerHTML = days.map((d, i) => {
       const off = cut >= 0 && i >= cut
-      const names = d.items.slice(0, 20).map(it => `${it.name} (${fmtBytes(it.bytes)})`).join('\n') +
+      const names = d.items.slice(0, 20).map(it => `${it.label ?? it.name} (${fmtBytes(it.bytes)})`).join('\n') +
         (d.items.length > 20 ? `\n+${d.items.length - 20} more` : '')
       const tip = (off ? (i === cut ? 'Cutoff: this day and everything older are discarded. Click to clear.' : 'Discarded (older than the cutoff)')
                        : 'Kept. Click to discard this day and everything older.') + '\n\n' + names

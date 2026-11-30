@@ -677,7 +677,8 @@ def _bring_extras(conn, went: dict[str, str], choice: dict[str, set[int]]) -> li
         for src, dst in p.items:
             to = Path(dst) if dst else None
             if to is None or to.exists():
-                to = settings.config_dir / "trash" / f"leftover_{uuid.uuid4().hex[:8]}_{Path(src).name}"
+                from core import trash
+                to = trash.path_for(f"leftover_{uuid.uuid4().hex[:8]}_{Path(src).name}")
             try:
                 move_file(src, to)
             except (MoveError, OSError):

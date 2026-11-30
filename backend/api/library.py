@@ -540,7 +540,7 @@ def delete_files(body: DeleteFiles | list[int]):
     track_ids = req.track_ids
     if not track_ids:
         raise HTTPException(400, "No track IDs provided")
-    trash_dir = settings.config_dir / "trash"
+    from core import trash
 
     with db() as conn:
         placeholders = ",".join("?" * len(track_ids))
@@ -560,14 +560,12 @@ def delete_files(body: DeleteFiles | list[int]):
                 {**p.describe(), "files_on": p.whole and bool(p.items), "folder_on": p.whole}
                 for p in plans if p.whole or p.items]}
 
-        trash_dir.mkdir(parents=True, exist_ok=True)
         snaps = []
         for r in rows:
             snap = snapshot(r)
             src = Path(r["path"])
             if src.exists():
-                dest = trash_dir / f"{r['id']}_{src.name}"
-                shutil.move(str(src), str(dest))
+                dest = trash.move_in(src, f"{r['id']}_{src.name}")
                 snap["_trash"] = str(dest)
             else:
                 snap["_trash"] = None
@@ -579,9 +577,8 @@ def delete_files(body: DeleteFiles | list[int]):
             want = req.folders.get(p.src, {})
             if want.get("files"):
                 for src, _ in p.items:
-                    to = trash_dir / f"leftover_{uuid.uuid4().hex[:8]}_{Path(src).name}"
                     try:
-                        shutil.move(src, str(to))
+                        to = trash.move_in(src, f"leftover_{uuid.uuid4().hex[:8]}_{Path(src).name}")
                     except OSError:
                         continue
                     moved.append({"src": src, "dst": str(to)})
@@ -652,32 +649,31 @@ def convert_audio(req: Convert, background_tasks: BackgroundTasks):
 
 @router.get("/trash")
 def trash_info():
-    """Count and total size of files sitting in the delete-to-trash folder."""
-    trash = settings.config_dir / "trash"
-    if not trash.is_dir():
-        return {"count": 0, "bytes": 0}
-    files = [f for f in trash.rglob("*") if f.is_file()]
+    """Count and total size of the files in the trash (every trash folder)."""
+    from core import trash
+    files = [q for d in trash.dirs() for q in d.rglob("*") if q.is_file()]
     return {"count": len(files), "bytes": sum(f.stat().st_size for f in files)}
 
 
 @router.get("/disk")
 def config_disk():
-    """How full the config volume is (the database and the trash live there):
-    the status bar's meter. A full one fails every write."""
+    """How full the config volume (the database) is: the status bar's meter.
+    A full one fails every write. trash_bytes is the trash wherever it is
+    (on the music share now, so not part of `used` unless it's the old trash)."""
+    from core import trash
     total, used, free = shutil.disk_usage(settings.config_dir)
-    trash = settings.config_dir / "trash"
-    tb = sum(f.stat().st_size for f in trash.rglob("*") if f.is_file()) if trash.is_dir() else 0
     db = sum(f.stat().st_size for f in settings.config_dir.glob("library.db*") if f.is_file())
-    return {"total": total, "used": used, "free": free, "trash_bytes": tb, "db_bytes": db}
+    legacy = trash.legacy_dir()
+    lb = sum(f.stat().st_size for f in legacy.rglob("*") if f.is_file()) if legacy.is_dir() else 0
+    return {"total": total, "used": used, "free": free, "trash_bytes": trash.total_bytes(),
+            "old_trash_bytes": lb, "db_bytes": db}
 
 
 @router.get("/trash/items")
 def trash_items():
     """Every top-level trash item, newest first, for choosing what to discard."""
-    trash = settings.config_dir / "trash"
-    if not trash.is_dir():
-        return {"items": []}
-    items = [trash_entry(f) for f in trash.iterdir() if f.is_file() or f.is_dir()]
+    from core import trash
+    items = [trash_entry(f) for f in trash.items()]
     items.sort(key=lambda i: i["trashed_at"], reverse=True)
     return {"items": items}
 
@@ -690,13 +686,13 @@ class TrashNames(BaseModel):
 def discard_trash(req: TrashNames):
     """Permanently delete these top-level trash items. Not undoable: History
     can no longer restore what they held."""
-    trash = settings.config_dir / "trash"
+    from core import trash
     removed, freed, missing = 0, 0, []
     for name in dict.fromkeys(req.names):
-        f = trash / name
-        if not name or "/" in name or "\\" in name or name in (".", "..") or f.parent != trash:
+        if not name or "/" in name or "\\" in name or name in (".", ".."):
             raise HTTPException(400, f"not a trash item: {name!r}")
-        if not (f.is_file() or f.is_dir()):
+        f = trash.find(name)
+        if f is None:
             missing.append(name)
             continue
         e = remove_trash_item(f)
@@ -707,21 +703,13 @@ def discard_trash(req: TrashNames):
 
 @router.post("/trash/empty")
 def empty_trash():
-    """Permanently delete everything in the trash folder. Not undoable."""
-    trash = settings.config_dir / "trash"
-    if not trash.is_dir():
-        return {"removed": 0, "bytes": 0}
+    """Permanently delete everything in the trash. Not undoable."""
+    from core import trash
     removed, freed = 0, 0
-    for f in list(trash.iterdir()):
-        if f.is_file():
-            freed += f.stat().st_size
-            f.unlink()
-            removed += 1
-        elif f.is_dir():   # a Scans/ folder that went with its album
-            inside = [q for q in f.rglob("*") if q.is_file()]
-            freed += sum(q.stat().st_size for q in inside)
-            removed += len(inside)
-            shutil.rmtree(f)
+    for f in trash.items():
+        e = remove_trash_item(f)
+        removed += e["files"]
+        freed += e["bytes"]
     return {"removed": removed, "bytes": freed}
 
 
