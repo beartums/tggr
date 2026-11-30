@@ -144,7 +144,7 @@ def about():
         "upstream": "https://github.com/rnhinson/tagger",
         "config_dir": str(settings.config_dir),
         "db_bytes": _size(settings.db_path) + _size(settings.db_path.with_name(settings.db_path.name + "-wal")),
-        "trash_bytes": sum(_size(f) for f in (settings.config_dir / "trash").glob("*")),
+        "trash_bytes": __import__("core.trash", fromlist=["x"]).total_bytes(),
     }
 
 

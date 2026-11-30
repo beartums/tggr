@@ -1964,6 +1964,8 @@ button.scan-status[hidden] { display: none; }
 .df-kept { opacity: 0.5; }
 /* Clean up → Empty folders */
 .ef-libs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lm-libs, .lm-arrange { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lm-libs > .ma-dim, .lm-arrange > .ma-dim { min-width: 56px; }
 .ef-list { padding: 4px 16px 8px; display: flex; flex-direction: column; gap: 2px; }
 .ef-row { display: flex; gap: 10px; align-items: flex-start; text-align: left; background: none; border: 0; border-top: 1px solid var(--border-subtle); padding: 6px 0; color: inherit; font: inherit; cursor: pointer; }
 .ef-row:hover { background: var(--bg-hover, rgba(127,127,127,.08)); }

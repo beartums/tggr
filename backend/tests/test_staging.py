@@ -629,7 +629,7 @@ def test_cover_art_left_in_an_emptied_folder_follows_or_goes_to_trash(client, li
     client.post("/api/tags/reorganize", json={"track_ids": [tid]})
     client.post("/api/staged/apply", json={})
     assert (new / "cover.jpg").read_bytes() == b"theirs" and not old.exists()
-    assert [p.name.endswith("_cover.jpg") for p in (settings.config_dir / "trash").iterdir()] == [True]
+    assert [p.name.endswith("_cover.jpg") for p in __import__("core.trash", fromlist=["x"]).trash_dir().iterdir()] == [True]
 
 
 
@@ -654,7 +654,7 @@ def test_cover_art_left_in_an_emptied_folder_follows_or_goes_to_trash(client, li
     client.post("/api/tags/reorganize", json={"track_ids": [tid]})
     client.post("/api/staged/apply", json={})
     assert (new / "cover.jpg").read_bytes() == b"theirs" and not old.exists()
-    assert [p.name.endswith("_cover.jpg") for p in (settings.config_dir / "trash").iterdir()] == [True]
+    assert [p.name.endswith("_cover.jpg") for p in __import__("core.trash", fromlist=["x"]).trash_dir().iterdir()] == [True]
 
 
 @needs_ffmpeg

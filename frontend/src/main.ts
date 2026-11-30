@@ -2333,6 +2333,14 @@ document.getElementById('layout-move-btn')!.addEventListener('click', () => {
   const ids = [...state.selectedIds]
   if (ids.length) openLayoutMove(ids, stageChanges, staged => staged ? refreshAfterStage() : refreshAfterWrite())
 })
+document.getElementById('library-move-btn')!.addEventListener('click', async () => {
+  const ids = [...state.selectedIds]
+  if (!ids.length) return
+  try {
+    const libs = (await api.settings.libraries()).filter(l => l.active).map(l => ({ name: l.name, path: l.path }))
+    openLayoutMove(ids, stageChanges, staged => staged ? refreshAfterStage() : refreshAfterWrite(), libs)
+  } catch (e) { toast(`Couldn't list the libraries: ${errText(e)}`, 'error') }
+})
 
 fixAllBtn.addEventListener('click', async () => {
   const tracks = [...state.tracks]
@@ -2407,7 +2415,8 @@ async function refreshDisk() {
     statusDiskEl.querySelector<HTMLElement>('.status-disk-bar > span')!.style.width = `${Math.min(100, pct)}%`
     statusDiskEl.querySelector('.status-disk-pct')!.textContent = `${pct}%`
     statusDiskEl.title = `Config disk: ${fmtBytes(d.used)} of ${fmtBytes(d.total)} used (${pct}%), ${fmtBytes(d.free)} free\n` +
-      `Trash ${fmtBytes(d.trash_bytes)} · database ${fmtBytes(d.db_bytes)}\nClick for Trash and History settings`
+      `Database ${fmtBytes(d.db_bytes)}` + (d.old_trash_bytes ? ` · old trash here ${fmtBytes(d.old_trash_bytes)}` : '') +
+      `\nTrash (on the music share) ${fmtBytes(d.trash_bytes - (d.old_trash_bytes ?? 0))}\nClick for Trash and History settings`
   } catch { /* not signed in yet */ }
 }
 statusDiskEl.addEventListener('click', async () => {

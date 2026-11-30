@@ -259,7 +259,8 @@ def _undo_file_moves(files: list[dict], errors: list[dict]) -> None:
         except (MoveError, OSError) as exc:
             errors.append({"name": src.name, "error": f"move back failed: {exc}"})
             continue
-        if dst.parent != settings.config_dir / "trash":
+        from core import trash
+        if not trash.is_trash_path(dst):
             prune_empty_dirs(dst.parent, root_for(dst, roots) or settings.music_dir)
 
 

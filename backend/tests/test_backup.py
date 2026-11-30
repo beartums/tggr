@@ -27,7 +27,8 @@ def test_backup_then_restore_puts_everything_back(client):
     r = client.post("/api/backup", json={"prefs": {"tggr.pageSize": "250"}, "parts": ["data", "settings", "prefs"]})
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     z = zipfile.ZipFile(io.BytesIO(r.content))
-    assert {"tggr-backup.json", "library.db", "settings.json", "trash/gone.mp3"} <= set(z.namelist())
+    assert {"tggr-backup.json", "library.db", "settings.json"} <= set(z.namelist())
+    assert not any(n.startswith("trash/") for n in z.namelist())   # the trash lives on the share now
     assert json.loads(z.read("tggr-backup.json"))["tracks"] == 2
 
     # Things change after the backup ...
@@ -42,7 +43,22 @@ def test_backup_then_restore_puts_everything_back(client):
     assert res["restored"] == ["data", "settings", "prefs"] and res["environment"] is None
     assert _count() == 2
     assert client.get("/api/config").json()["rename_template"] == "{artist}/{title}"
-    assert sorted(p.name for p in (settings.config_dir / "trash").iterdir()) == ["gone.mp3"]
+    # The trash isn't touched by a restore of a new backup.
+    assert sorted(p.name for p in (settings.config_dir / "trash").iterdir()) == ["later.mp3"]
+
+
+def test_restoring_an_old_backup_puts_its_trash_back(client):
+    """Backups made before the trash moved carry trash/: it goes back to <config>/trash."""
+    _insert("/music/A/1.mp3")
+    r = client.post("/api/backup", json={"parts": ["data"]})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(r.content)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for n in src.namelist():
+            dst.writestr(n, src.read(n))
+        dst.writestr("trash/old.mp3", b"o")
+        dst.writestr("trash/../escape.mp3", b"e")
+    client.post("/api/backup/restore", files={"file": ("b.zip", buf.getvalue(), "application/zip")})
+    assert sorted(p.name for p in (settings.config_dir / "trash").iterdir()) == ["escape.mp3", "old.mp3"]
 
 
 def test_restore_refuses_what_isnt_a_backup(client):

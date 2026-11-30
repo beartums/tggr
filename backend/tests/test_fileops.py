@@ -178,3 +178,39 @@ def test_config_disk(client):
     d = client.get("/api/library/disk").json()
     assert d["total"] > 0 and 0 < d["used"] <= d["total"] and d["free"] >= 0
     assert d["trash_bytes"] == 1234 and d["db_bytes"] > 0
+
+
+@pytest.mark.skipif(not FFMPEG, reason="ffmpeg not available")
+def test_move_to_another_library(client, tmp_path, monkeypatch):
+    music = tmp_path / "music"
+    (music / "Downloaded" / "Artist" / "Album").mkdir(parents=True)
+    (music / "Shared").mkdir()
+    monkeypatch.setattr(settings, "music_dir", music)
+    client.patch("/api/config", json={"library_roots": [str(music / "Downloaded"), str(music / "Shared")],
+                                      "rename_template": "{album_artist}/{album}/{track_number:02d} {title}"})
+    src = music / "Downloaded" / "Artist" / "Album"
+    f1, f2 = src / "a.mp3", src / "b.mp3"
+    _make_mp3(f1); _make_mp3(f2)
+    (src / "cover.jpg").write_bytes(b"c")
+    t1 = _insert(f1, title="One", album_artist="Artist", album="Album", track_number="1")
+    t2 = _insert(f2, title="Two", album_artist="Artist", album="Album", track_number="2")
+
+    keep = client.post("/api/tags/reorganize", json={"track_ids": [t1, t2], "library": str(music / "Shared"),
+                                                      "preview": True}).json()
+    assert sorted(m["to"] for m in keep["moves"]) == [str(music / "Shared/Artist/Album/a.mp3"), str(music / "Shared/Artist/Album/b.mp3")]
+    assert keep["folders"] and keep["folders"][0]["whole"]          # the album's cover can follow
+
+    lay = client.post("/api/tags/reorganize", json={"track_ids": [t1], "library": str(music / "Shared"),
+                                                     "arrange": "layout", "preview": True}).json()
+    assert [m["to"] for m in lay["moves"]] == [str(music / "Shared/Artist/Album/01 One.mp3")]
+
+    assert client.post("/api/tags/reorganize", json={"track_ids": [t1], "library": "/nope"}).status_code == 400
+    assert client.post("/api/tags/reorganize", json={"track_ids": [t1], "library": str(music / "Shared"),
+                                                      "arrange": "x"}).status_code == 400
+
+    r = client.post("/api/tags/reorganize", json={"track_ids": [t1, t2], "library": str(music / "Shared")}).json()
+    assert r["planned"] == 2 and r["staged"] is True
+    assert client.get("/api/staged/count").json()["last_step"]["summary"] == "Move 2 files to Shared"
+    assert client.post("/api/staged/apply", json={}).json()["applied"] == 2
+    assert (music / "Shared/Artist/Album/a.mp3").exists() and (music / "Shared/Artist/Album/cover.jpg").exists()
+    assert not src.exists()
