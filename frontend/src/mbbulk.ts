@@ -5,7 +5,7 @@
 // numbers, pairing). Staged per album, like any edit; the release's cover art
 // (or one picked by hand) is written now, where Settings → Cover Art says.
 // Backend: /api/lookup/album/*, /api/covers/set.
-import { api, CoverAlbum, MbMatch } from './api'
+import { api, CoverAlbum, MbMatch, MbReleaseTrack } from './api'
 import { caa, hasArt, openChangeCover, CoverSrc } from './covers'
 import { toast } from './toast'
 import { esc } from './util'
@@ -17,7 +17,8 @@ const GOOD = 0.9          // share of your tracks paired with the release (title
 
 const FIELDS: { key: string; label: string }[] = [
   { key: 'album', label: 'Album' }, { key: 'album_artist', label: 'Album artist' }, { key: 'year', label: 'Year' },
-  { key: 'disc_number', label: 'Disc #' },
+  { key: 'title', label: 'Titles' }, { key: 'artist', label: 'Track artists' },
+  { key: 'track_number', label: 'Track #' }, { key: 'disc_number', label: 'Disc #' },
   { key: 'genre', label: 'Genre' }, { key: 'composer', label: 'Composer' }, { key: 'mb', label: 'MusicBrainz IDs' },
 ]
 const TAG_KEYS = FIELDS.map(f => f.key)
@@ -62,7 +63,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
       <div class="bc-body"><table class="track-table bc-table mbb-table"><thead><tr>
         <th class="bc-check"><input type="checkbox" id="mbb-all" title="All found matches" /></th><th>Your album → its MusicBrainz match</th><th></th>
       </tr></thead><tbody></tbody></table></div>
-      <div class="settings-hint bc-where" id="mbb-hint">Only what would change is listed. Click a line (or one genre, or the new cover) to leave it out for that album. Titles and track numbers: <strong>Review…</strong>.</div>
+      <div class="settings-hint bc-where" id="mbb-hint">Only what would change is listed. Click a line (or one genre, or the new cover) to leave it out for that album.</div>
       <div class="fix-confirm-footer">
         <span id="mbb-sum" class="ma-dim bc-sum"></span>
         <button class="btn btn-ghost" id="mbb-missing" hidden title="The unticked albums' releases are all wrong: remember them as not on MusicBrainz (No MusicBrainz album's Not found)"></button>
@@ -156,6 +157,24 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
       const discNow = discList(paired.map(it => it.disc_number))
       const discNext = discList(paired.map(it => m.release_tracks.find(t => t.key === it.key)?.disc))
       const discChanges = paired.some(it => (String(it.disc_number ?? '').split('/')[0]) !== String(m.release_tracks.find(t => t.key === it.key)?.disc ?? ''))
+      // Track-level fields: how many paired tracks would change, the first few as the hover.
+      const trackLine = (f: string, label: string, now: (it: typeof paired[number]) => string, next: (t: MbReleaseTrack) => string) => {
+        const diffs = paired.flatMap(it => {
+          const t = m.release_tracks.find(x => x.key === it.key)
+          const a = now(it), b = t ? next(t) : ''
+          return b && a !== b ? [`${a || '(none)'} → ${b}`] : []
+        })
+        if (!diffs.length) { if (paired.length) sameAs.push(label); return '' }
+        const off = !fieldOn(f) || r.off.has(f)
+        const tip = diffs.slice(0, 8).join('\n') + (diffs.length > 8 ? `\n+${diffs.length - 8} more` : '')
+        const why = !fieldOn(f) ? 'Off for every album (Write, above)' : `Click to ${off ? 'write it' : 'leave it out'} for this album`
+        return `<button type="button" class="mbb-line${off ? ' mbb-line-off' : ''}" data-chip="${f}" title="${esc(`${tip}\n\n${why}`)}" ${fieldOn(f) && !busy ? '' : 'disabled'}>
+          <span class="mbb-l">${label}</span><span class="mbb-now">${diffs.length} of ${paired.length} differ</span><span class="mbb-arrow">→</span><span class="mbb-next">MusicBrainz</span></button>`
+      }
+      const num = (x: string | number | null | undefined) => x == null ? '' : String(x).split('/')[0].replace(/^0+(?=\d)/, '')
+      const titleLine = trackLine('title', 'Titles', it => it.title ?? '', t => t.title ?? '')
+      const artistLine = trackLine('artist', 'Track artists', it => it.artist ?? '', t => t.artist ?? '')
+      const numLine = trackLine('track_number', 'Track #', it => num(it.track_number), t => num(t.position))
       const had = [...new Set(m.items.map(it => it.composer).filter(Boolean))] as string[]
       const curComp = had.length ? `${had.slice(0, 2).join(', ')}${had.length > 2 ? ` +${had.length - 2}` : ''}` : ''
       const comp = writers.length ? `${writers.slice(0, 2).join(', ')}${writers.length > 2 ? ` +${writers.length - 2}` : ''}` : ''
@@ -163,6 +182,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         line('album', 'Album', cur.album, rel.album ?? ''),
         line('album_artist', 'Album artist', cur.album_artist, rel.album_artist ?? ''),
         line('year', 'Year', cur.year, year ? String(year) : ''),
+        titleLine, artistLine, numLine,
         discChanges ? line('disc_number', 'Disc #', discNow || null, discNext) : (discNext ? (sameAs.push('Disc #'), '') : ''),
         genreLine,
         line('composer', 'Composer', curComp || null, comp),
