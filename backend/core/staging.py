@@ -624,6 +624,11 @@ def apply(conn, ids: list[int] | None = None, summary: str | None = None,
     for d in set(vacated) | {Path(m["src"]).parent for m in moved_files}:
         stop = root_for(d, roots) or settings.music_dir
         prune_empty_dirs(d, stop)
+    # Folder covers moved with the files: note them where they are now.
+    from core.covers import recheck_folders
+    recheck_folders(conn, {str(Path(p).parent) for pair in went.items() for p in pair}
+                    | {x for m in moved_dirs for x in (m["src"], m["dst"])}
+                    | {str(Path(m[k]).parent) for m in moved_files for k in ("src", "dst")})
 
     n = len(snaps)
     if not summary:

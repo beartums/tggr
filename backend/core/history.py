@@ -92,6 +92,12 @@ def undo_change(conn, change_id: int) -> dict:
     tracks = payload.get("tracks", [])
     _check_newest(conn, change_id, {t["id"] for t in tracks})
     errors: list[dict] = []
+    ids = [t["id"] for t in tracks]
+    # Folders whose cover may move (folder moves, extras, tracks); other kinds keep their own shapes.
+    touched = _dirs_of(conn, ids)
+    if row["kind"] in ("tag_edit", "delete_files"):
+        touched |= {d[k] for d in payload.get("dirs", []) for k in ("src", "dst")} \
+            | {str(Path(f[k]).parent) for f in payload.get("files", []) for k in ("src", "dst")}
     if row["kind"] == "tag_edit":
         _undo_dir_moves(conn, payload.get("dirs", []), errors)
         restored = _undo_tag_edits(conn, tracks, errors, payload.get("changes"), _undone(payload))
@@ -110,9 +116,20 @@ def undo_change(conn, change_id: int) -> dict:
     else:
         raise ValueError(f"Cannot undo change of kind {row['kind']!r}")
 
+    from core.covers import recheck_folders
+    recheck_folders(conn, touched | _dirs_of(conn, ids))
     if not errors:
         conn.execute("UPDATE change_log SET undone = 1 WHERE id = ?", (change_id,))
     return {"restored": restored, "kind": row["kind"], "errors": errors}
+
+
+def _dirs_of(conn, ids: list[int]) -> set[str]:
+    out: set[str] = set()
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        out.update(r[0] for r in conn.execute(
+            f"SELECT DISTINCT directory FROM tracks WHERE id IN ({','.join('?' * len(part))})", part))
+    return out
 
 
 # ─── Undoing one piece of a change ───────────────────────────────────────────
@@ -190,6 +207,8 @@ def undo_part(conn, change_id: int, tid: int, field: str) -> dict:
                      (str(dest), dest.name, str(dest.parent), tid))
         from api.config import get_library_roots
         prune_empty_dirs(Path(cur["path"]).parent, root_for(Path(cur["path"]).parent, get_library_roots()) or settings.music_dir)
+        from core.covers import recheck_folders
+        recheck_folders(conn, {str(Path(cur["path"]).parent), str(dest.parent)})
     else:
         if not Path(cur["path"]).exists():
             raise ValueError(f"File missing: {cur['path']}")

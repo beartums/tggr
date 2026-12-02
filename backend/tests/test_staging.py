@@ -931,3 +931,44 @@ def test_an_undo_waits_for_a_running_write_or_scan(client, lib, monkeypatch):
     create_scan_job(None)
     r = client.post("/api/library/history/1/undo?background=1")
     assert r.status_code == 409 and "scan" in r.json()["detail"]
+
+
+@needs_ffmpeg
+def test_the_folder_cover_is_noted_where_it_moves_and_back(client, lib):
+    from core import covers
+    from core.database import get_conn
+
+    def noted():
+        c = get_conn()
+        try:
+            return {r[0]: r[1] for r in c.execute("SELECT directory, name FROM folder_covers")}
+        finally:
+            c.close()
+
+    old = lib / "Shared" / "old"
+    src = _mp3(old / "x.mp3")
+    (old / "cover.jpg").write_bytes(b"c")
+    tid = _insert(src, title="T", album="Al", album_artist="A", track_number="1")
+    c = get_conn(); covers.record_folder(c, str(old), "cover.jpg"); c.commit(); c.close()
+    client.post("/api/tags/reorganize", json={"track_ids": [tid]})
+    cid = client.post("/api/staged/apply", json={}).json()["change_id"]
+    new = lib / "Shared" / "A" / "Al"
+    assert noted() == {str(new): "cover.jpg"}          # moved with it; the old row is gone
+
+    client.post(f"/api/library/history/{cid}/undo")
+    assert noted() == {str(old): "cover.jpg"}
+
+
+def test_reconcile_drops_gone_folders_and_notes_missed_covers(lib):
+    from core import covers
+    from core.database import get_conn
+
+    d = lib / "Shared" / "B" / "Al"
+    _insert(_mp3(d / "x.mp3"), title="T")
+    (d / "Front.jpg").write_bytes(b"f")
+    c = get_conn()
+    covers.record_folder(c, str(lib / "Shared" / "gone"), "cover.jpg", b"x")
+    c.commit()
+    covers.reconcile_folders(c)
+    assert {r[0]: r[1] for r in c.execute("SELECT directory, name FROM folder_covers")} == {str(d): "Front.jpg"}
+    c.close()
