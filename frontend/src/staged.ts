@@ -2,6 +2,7 @@
 import { api, EditResult, StagedLine, Track, WriteError } from './api'
 import { toast } from './toast'
 import { esc } from './util'
+import { undoChange } from './undo'
 import { state } from './state'
 
 const FIELD_LABELS: Record<string, string> = {
@@ -379,7 +380,8 @@ export async function openHistory(onChanged: () => Promise<void>) {
       b.addEventListener('click', async () => {
         b.disabled = true
         try {
-          undoToast(await api.library.undo(Number(b.dataset.id)))
+          const label = b.closest('.history-item')?.querySelector('.history-summary')?.textContent ?? 'a change'
+          undoToast(await undoChange(Number(b.dataset.id), label))
           await onChanged()
           await render()
         } catch (e) {

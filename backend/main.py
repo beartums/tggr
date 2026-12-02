@@ -91,6 +91,20 @@ class AuthMiddleware:
 app = FastAPI(title="tggr", version="0.3.0", lifespan=lifespan)
 app.add_middleware(AuthMiddleware)
 
+
+# While an undo runs (api/library.py _UNDO, in the background), nothing else may
+# change files or history: every change request waits its turn (409). Reading
+# goes on, so the page can show the undo's progress.
+@app.middleware("http")
+async def hold_changes_during_undo(request, call_next):
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/"):
+        from api.library import _UNDO
+        if _UNDO["running"]:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": f"An undo is still running: {_UNDO['label'] or 'a change'}. "
+                                           "Nothing else can change until it finishes."}, status_code=409)
+    return await call_next(request)
+
 DISK_FULL = ("tggr's config disk is full, so nothing can be saved. Check the trash: "
              "Settings → Writing → Trash (Review by date… or Empty trash).")
 

@@ -17,6 +17,7 @@ const GOOD = 0.9          // share of your tracks paired with the release (title
 
 const FIELDS: { key: string; label: string }[] = [
   { key: 'album', label: 'Album' }, { key: 'album_artist', label: 'Album artist' }, { key: 'year', label: 'Year' },
+  { key: 'disc_number', label: 'Disc #' },
   { key: 'genre', label: 'Genre' }, { key: 'composer', label: 'Composer' }, { key: 'mb', label: 'MusicBrainz IDs' },
 ]
 const TAG_KEYS = FIELDS.map(f => f.key)
@@ -149,6 +150,12 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         }).join('')
         genreLine = `<div class="mbb-line mbb-line-static${kept || !fieldOn('genre') ? ' mbb-line-off' : ''}"><span class="mbb-l">Genre</span><span class="mbb-now">${cur.genre ? esc(cur.genre) : '<i>none</i>'}</span><span class="mbb-arrow">→</span><span class="mbb-next mbb-chips">${chips}${kept ? ' <span class="ma-dim">kept</span>' : ''}</span></div>`
       } else if (genres.length) sameAs.push('Genre')
+      // Disc numbers: per track, from the release track each is paired with.
+      const discList = (xs: (string | number | null | undefined)[]) =>
+        [...new Set(xs.map(x => x == null || x === '' ? '' : String(x).split('/')[0]))].sort().join(', ')
+      const discNow = discList(paired.map(it => it.disc_number))
+      const discNext = discList(paired.map(it => m.release_tracks.find(t => t.key === it.key)?.disc))
+      const discChanges = paired.some(it => (String(it.disc_number ?? '').split('/')[0]) !== String(m.release_tracks.find(t => t.key === it.key)?.disc ?? ''))
       const had = [...new Set(m.items.map(it => it.composer).filter(Boolean))] as string[]
       const curComp = had.length ? `${had.slice(0, 2).join(', ')}${had.length > 2 ? ` +${had.length - 2}` : ''}` : ''
       const comp = writers.length ? `${writers.slice(0, 2).join(', ')}${writers.length > 2 ? ` +${writers.length - 2}` : ''}` : ''
@@ -156,6 +163,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         line('album', 'Album', cur.album, rel.album ?? ''),
         line('album_artist', 'Album artist', cur.album_artist, rel.album_artist ?? ''),
         line('year', 'Year', cur.year, year ? String(year) : ''),
+        discChanges ? line('disc_number', 'Disc #', discNow || null, discNext) : (discNext ? (sameAs.push('Disc #'), '') : ''),
         genreLine,
         line('composer', 'Composer', curComp || null, comp),
         line('mb', 'MusicBrainz IDs', null, 'added to every track'),

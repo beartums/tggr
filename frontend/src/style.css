@@ -2042,3 +2042,17 @@ button.scan-status[hidden] { display: none; }
 .mb-cand-off .mb-off-tog { opacity: 1; color: var(--danger); }
 .mb-candbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .mb-candbar > .ma-dim { flex: 1; font-size: 12px; }
+
+/* An undo running (undo.ts): the page is held under this until it is done. */
+.undo-cover { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.45); cursor: progress; outline: none; }
+.undo-box { display: flex; gap: 14px; align-items: flex-start; max-width: 420px; padding: 16px 20px; border-radius: 10px;
+  background: var(--surface2, #1e242e); color: var(--text, inherit); border: 1px solid var(--surface3, #262d38);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.undo-secs { opacity: .7; font-variant-numeric: tabular-nums; }
+.undo-what { margin-top: 4px; font-size: .92em; }
+.undo-sub { margin-top: 6px; font-size: .85em; opacity: .75; }
+.undo-spin { width: 20px; height: 20px; flex: none; margin-top: 2px; border-radius: 50%;
+  border: 3px solid rgba(127, 127, 127, .35); border-top-color: var(--accent, #4f8cff); animation: undo-spin 0.9s linear infinite; }
+@keyframes undo-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .undo-spin { animation: none; } }
