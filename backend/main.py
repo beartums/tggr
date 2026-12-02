@@ -49,11 +49,27 @@ async def lifespan(app: FastAPI):
     mark_interrupted()
     task = asyncio.create_task(auto_scan_loop())
     keep = asyncio.create_task(retention_loop())
+    asyncio.get_running_loop().run_in_executor(None, _reconcile_covers)
     try:
         yield
     finally:
         task.cancel()
         keep.cancel()
+
+
+def _reconcile_covers() -> None:
+    """Startup, in the background: folder covers noted where they really are."""
+    import logging
+    from core.covers import reconcile_folders
+    from core.database import get_conn
+    try:
+        conn = get_conn()
+        try:
+            reconcile_folders(conn)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 -- a convenience; never stop the app over it
+        logging.getLogger(__name__).exception("folder cover reconcile failed")
 
 
 class AuthMiddleware:

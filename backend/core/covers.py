@@ -108,6 +108,42 @@ def write_folder(conn, directory: str, mime: str, data: bytes, size: int = 0) ->
     return dest
 
 
+def recheck_folders(conn, dirs) -> None:
+    """Re-read the folder cover of each folder in `dirs` and every folder under it
+    that holds tracks or has a cover noted -- after files or folders moved, since
+    the cover (an extra) travels with them but its row does not."""
+    todo: set[str] = set()
+    for d in {str(x) for x in dirs if x}:
+        n = len(d) + 1
+        todo.add(d)
+        for sql in ("SELECT DISTINCT directory FROM tracks WHERE substr(directory, 1, ?) = ?",
+                    "SELECT directory FROM folder_covers WHERE substr(directory, 1, ?) = ?"):
+            todo.update(r[0] for r in conn.execute(sql, (n, d + "/")))
+    for d in todo:
+        try:
+            name = folder_image(os.listdir(d))
+        except OSError:
+            name = None                      # gone (or unreadable): no cover to note
+        record_folder(conn, d, name)
+    conn.commit()
+
+
+def reconcile_folders(conn) -> int:
+    """Bring folder_covers in line with the disk for every folder with tracks and every
+    row noted (once at startup: rows left by moves made before recheck_folders)."""
+    dirs = {r[0] for r in conn.execute("SELECT DISTINCT directory FROM tracks")}
+    dirs |= {r[0] for r in conn.execute("SELECT directory FROM folder_covers")}
+    before = conn.execute("SELECT COUNT(*) FROM folder_covers").fetchone()[0]
+    for d in dirs:
+        try:
+            name = folder_image(os.listdir(d))
+        except OSError:
+            name = None
+        record_folder(conn, d, name)
+        conn.commit()                        # per folder: never hold the write lock over a slow share
+    return conn.execute("SELECT COUNT(*) FROM folder_covers").fetchone()[0] - before
+
+
 def _note_track(conn, row, data: bytes | None) -> None:
     info = cover_info(data)
     conn.execute("UPDATE tracks SET has_cover = :has_cover, cover_width = :cover_width, cover_height = :cover_height,"
