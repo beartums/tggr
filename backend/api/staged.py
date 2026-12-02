@@ -77,6 +77,9 @@ def staged_count():
 @router.post("/undo")
 def undo_staged_step():
     """Undo the newest staging action (nothing on disk changes)."""
+    from api.library import _UNDO, _busy
+    if _UNDO["running"]:
+        raise _busy()
     with db() as conn:
         try:
             return staging.undo_step(conn)

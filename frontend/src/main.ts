@@ -14,6 +14,7 @@ import { ValueChips } from './chips'
 import { muteErrorToasts, wireMessageLog } from './toast'
 import { openCleanup } from './cleanup'
 import { overlayStaged, editToast, undoToast, missingText, openReview, openHistory, shortPath, errText } from './staged'
+import { undoChange, waitForRunningUndo } from './undo'
 import { openBulkRename } from './bulkrename'
 import { openParseNames } from './parsenames'
 import { openLayoutMove } from './layoutmove'
@@ -3445,7 +3446,7 @@ async function undoLast() {
       await refreshAfterWrite()
       return
     }
-    undoToast(await api.library.undo(target.id))
+    undoToast(await undoChange(target.id, undoBtn.title.replace(/^Undo: /, '')))
     state.qualityIssues = null
     if (state.sidebarMode === 'tags') await loadLibrary()
     await loadTracks()
@@ -5259,6 +5260,8 @@ async function startApp() {
     updateBulkBar()
   }).catch(() => {})
   api.spectrogram.status().then(s => { spectrogramAvailable = s.available }).catch(() => {})
+  // An undo still running from before a reload: hold the page until it's done.
+  if (await waitForRunningUndo()) await refreshUndoButton()
   await refreshUndoButton()
   await settingsLoaded.then(s => { if (s.browse_paths) state.browsePaths = s.browse_paths }).catch(() => {})
   await loadLibrary()

@@ -890,3 +890,44 @@ def test_convert_wma_to_mp3_and_refuse_protected(client, lib):
     (d / "b.m4p").write_bytes(b"x")
     with pytest.raises(convert.ConvertError, match="protected"):
         convert.convert_one(str(d / "b.m4p"))
+
+
+def test_undo_runs_in_the_background_one_at_a_time(client, lib, monkeypatch):
+    import threading, time
+    import api.library as libapi
+    gate = threading.Event()
+    real = libapi.undo_change
+    def slow(conn, cid):
+        gate.wait(5)
+        return {"restored": 0, "kind": "tag_edit", "errors": []}
+    monkeypatch.setattr(libapi, "undo_change", slow)
+    r = client.post("/api/library/history/1/undo?background=1")
+    assert r.status_code == 200 and r.json()["started"] is True
+    st = client.get("/api/library/history/undo-status").json()
+    assert st["running"] is True and st["change_id"] == 1
+    assert client.post("/api/library/history/1/undo").status_code == 409, "another undo meanwhile is refused"
+    assert client.post("/api/staged/undo").status_code == 409
+    r = client.post("/api/staged/apply/start", json={"track_ids": [1]})
+    assert r.status_code == 409 and "undo is still running" in r.json()["detail"], "no other change meanwhile"
+    assert client.get("/api/library/history").status_code == 200, "reading goes on"
+    gate.set()
+    for _ in range(50):
+        st = client.get("/api/library/history/undo-status").json()
+        if not st["running"]:
+            break
+        time.sleep(0.05)
+    assert st["running"] is False and st["result"]["kind"] == "tag_edit" and st["error"] is None
+    monkeypatch.setattr(libapi, "undo_change", real)
+
+
+def test_an_undo_waits_for_a_running_write_or_scan(client, lib, monkeypatch):
+    import api.staged as st
+    st._writes.clear()
+    st._writes["x"] = {"done": 0, "total": 5, "current": "", "result": None, "error": None}
+    r = client.post("/api/library/history/1/undo?background=1")
+    assert r.status_code == 409 and "a write" in r.json()["detail"]
+    st._writes.clear()
+    from core.tasks import create_scan_job
+    create_scan_job(None)
+    r = client.post("/api/library/history/1/undo?background=1")
+    assert r.status_code == 409 and "scan" in r.json()["detail"]

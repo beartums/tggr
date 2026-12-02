@@ -322,3 +322,24 @@ def test_search_pages_with_the_configured_fetch(client, lib, monkeypatch):
     assert calls[-1] == (10, 10) and more["candidates"][0]["mb_album_id"] == "r10" and more["offset"] == 10
     assert client.patch("/api/config", json={"album_search_fetch": 500}).status_code == 400
     assert client.patch("/api/config", json={"album_search_score": 0}).status_code == 400
+
+
+def test_apply_sets_the_disc_number_when_the_file_has_none(client, lib, monkeypatch):
+    monkeypatch.setattr(mbp, "get_release", lambda _id: RELEASE)
+    d = lib / "Shared" / "Beatles" / "Abbey Road D"
+    a = _insert(d / "01.mp3", title="Come Together", track_number="1")
+    res = client.post("/api/lookup/album/apply", json={
+        "mb_album_id": REL_ID, "pairs": {str(a): "1-1"}, "fields": ["disc_number", "track_number"]}).json()
+    assert res["changed"] == 1, res
+    assert client.get(f"/api/library/track/{a}").json()["staged"]["tags"] == {"disc_number": "1"}
+
+
+def test_apply_writes_track_titles_artists_and_numbers(client, lib, monkeypatch):
+    monkeypatch.setattr(mbp, "get_release", lambda _id: RELEASE)
+    d = lib / "Shared" / "Beatles" / "Abbey Road T"
+    a = _insert(d / "02.mp3", title="Somthing", artist="Beatles", track_number="7")
+    res = client.post("/api/lookup/album/apply", json={
+        "mb_album_id": REL_ID, "pairs": {str(a): "1-2"}, "fields": ["title", "artist", "track_number"]}).json()
+    assert res["changed"] == 1, res
+    staged = client.get(f"/api/library/track/{a}").json()["staged"]["tags"]
+    assert staged == {"title": "Something", "artist": "The Beatles", "track_number": "2"}

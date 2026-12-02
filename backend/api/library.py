@@ -723,6 +723,16 @@ def hand_over_selection(req: SelectionIds):
     return {"token": token}
 
 
+# Before /history/{change_id}, which would otherwise take "undo-status" for an id.
+@router.get("/history/undo-status")
+def undo_status():
+    """Whether an undo is running, and the last one's result or error."""
+    out = dict(_UNDO)
+    if out["started"]:
+        out["seconds"] = round(_time.time() - out["started"], 1)
+    return out
+
+
 @router.get("/history")
 def get_history(limit: int = Query(50, le=200)):
     with db() as conn:
@@ -745,23 +755,83 @@ class UndoPart(BaseModel):
     field: str
 
 
+# One undo at a time. Undoing a big move puts many files back over the share
+# and can take minutes: the page runs it in the background (?background=1) and
+# polls /history/undo-status, showing that it's running and holding the page
+# until it is done. Another undo meanwhile is refused (409), not run alongside.
+import threading
+import time as _time
+
+_UNDO_LOCK = threading.Lock()
+_UNDO: dict = {"running": False, "change_id": None, "label": "", "started": None, "result": None, "error": None}
+
+
+def _busy() -> HTTPException:
+    return HTTPException(409, f"An undo is still running: {_UNDO['label'] or 'a change'}. Wait for it to finish.")
+
+
+def _change_label(change_id: int) -> str:
+    with db() as conn:
+        r = conn.execute("SELECT summary FROM change_log WHERE id = ?", (change_id,)).fetchone()
+    return r["summary"] if r else f"change {change_id}"
+
+
 @router.post("/history/{change_id}/undo-part")
 def undo_part(change_id: int, p: UndoPart):
     from core.history import undo_part as _undo_part
+    if not _UNDO_LOCK.acquire(blocking=False):
+        raise _busy()
+    try:
+        with db() as conn:
+            try:
+                return _undo_part(conn, change_id, p.track_id, p.field)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+    finally:
+        _UNDO_LOCK.release()
+
+
+def _run_undo(change_id: int) -> None:
+    try:
+        with db() as conn:
+            _UNDO["result"] = undo_change(conn, change_id)
+    except ValueError as exc:
+        _UNDO["error"] = str(exc)
+    except Exception as exc:  # noqa: BLE001 -- reported to the page, not lost in a thread
+        _UNDO["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        _UNDO["running"] = False
+        _UNDO_LOCK.release()
+
+
+def _other_work() -> str | None:
+    """Something else that changes files or history, running now: a write, a
+    scan, a lyrics lookup... An undo waits for it (and it, for the undo)."""
+    from api.staged import _writes
+    if any(w["result"] is None and w["error"] is None for w in _writes.values()):
+        return "a write"
     with db() as conn:
-        try:
-            return _undo_part(conn, change_id, p.track_id, p.field)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
+        r = conn.execute("SELECT kind FROM scan_jobs WHERE status IN ('pending', 'running') LIMIT 1").fetchone()
+    return f"a {r['kind'] or 'background job'}" if r else None
 
 
 @router.post("/history/{change_id}/undo")
-def undo(change_id: int):
-    with db() as conn:
-        try:
-            return undo_change(conn, change_id)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
+def undo(change_id: int, background: bool = False):
+    if not _UNDO_LOCK.acquire(blocking=False):
+        raise _busy()
+    other = _other_work()
+    if other:
+        _UNDO_LOCK.release()
+        raise HTTPException(409, f"Wait for {other} to finish first, then undo.")
+    _UNDO.update(running=True, change_id=change_id, label=_change_label(change_id), started=_time.time(),
+                 result=None, error=None)
+    if background:
+        threading.Thread(target=_run_undo, args=(change_id,), daemon=True).start()
+        return {"started": True, "change_id": change_id}
+    _run_undo(change_id)
+    if _UNDO["error"]:
+        raise HTTPException(400, _UNDO["error"])
+    return _UNDO["result"]
 
 
 @router.get("/tracks")

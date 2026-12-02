@@ -599,6 +599,10 @@ export const api = {
     },
     history: (limit = 50) => request<ChangeLogEntry[]>('GET', `/api/library/history?limit=${limit}`),
     undo: (id: number) => request<{ restored: number; kind: string; errors: WriteError[] }>('POST', `/api/library/history/${id}/undo`),
+    undoStart: (id: number) => request<{ started: boolean; change_id: number }>('POST', `/api/library/history/${id}/undo?background=1`),
+    undoStatus: () => request<{ running: boolean; change_id: number | null; label: string; seconds?: number;
+                                result: { restored: number; kind: string; errors: WriteError[] } | null; error: string | null }>(
+      'GET', '/api/library/history/undo-status'),
     historyParts: (id: number) => request<{ id: number; summary: string; parts: HistoryPart[] | null }>('GET', `/api/library/history/${id}`),
     undoPart: (id: number, trackId: number, field: string) =>
       request<{ undone: [number, string]; change_undone: boolean }>('POST', `/api/library/history/${id}/undo-part`, { track_id: trackId, field }),
