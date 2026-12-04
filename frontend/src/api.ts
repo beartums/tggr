@@ -186,6 +186,8 @@ export interface LidarrNaming {
 }
 
 export interface AppSettings {
+  notify_urls?: string               // Apprise URLs (a secret: never sent back)
+  public_url?: string
   rename_on_save: boolean
   rename_template: string
   acoustid_api_key: string
@@ -450,6 +452,26 @@ export interface MergeGroup {
 export interface MergeAlbumsRequest {
   track_ids: number[]; target: string | null; order: string[]; preview: boolean
   album: string; album_artist: string; year: string; discs: 'keep' | 'per_album'; move: boolean
+}
+
+/** A workflow (core/workflows.py): an ingest, run on a schedule or by hand. */
+export interface WfStep { type: 'scan' | 'match' | 'lyrics' | 'move' | 'notify'; [k: string]: unknown }
+export interface WfSchedule { time: string; days: number[] }   // days: 0 = Monday
+export interface Workflow {
+  id: number; name: string; enabled: boolean; schedule: WfSchedule | null; steps: WfStep[]
+  next_run: number | null
+  last_run: { id: string; status: string; started_at: number; finished_at: number | null; counts: Record<string, number>; dry_run: number; trigger: string } | null
+}
+export interface WfAlbum {
+  directory: string; album: string; artist: string | null; tracks: number
+  outcome: 'filed' | 'tagged' | 'review' | 'no_match' | 'held' | 'error' | 'waiting'
+  quality?: number; reasons?: string[]; error?: string; dest?: string | null; lyrics?: number; changes?: number
+  release?: { id: string; album: string; artist: string; date: string | null; country: string | null; tracks: number; by_disc_id: boolean }
+}
+export interface WfRun {
+  id: string; workflow_id: number; name: string; trigger: string; dry_run: boolean; status: string
+  phase: string | null; done: number; total: number; started_at: number; finished_at: number | null
+  counts: Record<string, number>; albums: WfAlbum[]; notes: string[]; change_id: number | null; error: string | null
 }
 
 export interface LibraryInfo {
@@ -730,6 +752,20 @@ export const api = {
                     naming?: Naming) =>
       request<{ ok: boolean; preview?: string; path?: string; error?: string }>(
         'POST', '/api/config/rename-preview', { template, tags, ext, track_id: trackId, ...naming }),
+  },
+
+  workflows: {
+    list: () => request<{ workflows: Workflow[]; running: string | null; defaults: WfStep[]; server_time: string; server_tz: string }>('GET', '/api/workflows'),
+    save: (id: number | null, w: { name: string; enabled: boolean; schedule: WfSchedule | null; steps: WfStep[] }) =>
+      request<Workflow>(id === null ? 'POST' : 'PUT', id === null ? '/api/workflows' : `/api/workflows/${id}`, w),
+    remove: (id: number) => request<{ deleted: number }>('DELETE', `/api/workflows/${id}`),
+    forget: (id: number) => request<{ forgotten: number }>('POST', `/api/workflows/${id}/forget`),
+    run: (id: number, dry_run = false, retry_seen = false) =>
+      request<{ run_id: string }>('POST', `/api/workflows/${id}/run`, { dry_run, retry_seen }),
+    runs: (limit = 20) => request<WfRun[]>('GET', `/api/workflows/runs?limit=${limit}`),
+    getRun: (id: string) => request<WfRun>('GET', `/api/workflows/runs/${id}`),
+    cancel: (id: string) => request<{ cancelling: boolean }>('POST', `/api/workflows/runs/${id}/cancel`),
+    testNotify: () => request<{ sent: number }>('POST', '/api/workflows/notify/test'),
   },
 
   groups: {

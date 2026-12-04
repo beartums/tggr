@@ -17,7 +17,8 @@ from core.env import env
 
 logger = logging.getLogger("tggr.secrets")
 
-FIELDS = ("acoustid_api_key", "discogs_token", "lrclib_api_key", "lidarr_api_key", "navidrome_password", "ma_token")
+FIELDS = ("acoustid_api_key", "discogs_token", "lrclib_api_key", "lidarr_api_key", "navidrome_password", "ma_token",
+          "notify_urls")
 PREFIX = "enc:v1:"
 
 

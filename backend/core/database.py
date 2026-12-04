@@ -107,6 +107,20 @@ def _migrate(conn) -> None:
     # A staged move's choice about its folder's other files (core/extras.py): NULL = the default.
     if "extras" not in {r[1] for r in conn.execute("PRAGMA table_info(staged)")}:
         conn.execute("ALTER TABLE staged ADD COLUMN extras INTEGER")
+    # Workflows (core/workflows.py): saved step lists, their runs (with each
+    # album's outcome), and the album folders a workflow has already handled.
+    conn.execute("CREATE TABLE IF NOT EXISTS workflows (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                 " name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, schedule TEXT,"
+                 " steps TEXT NOT NULL, last_due REAL, created_at REAL NOT NULL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS workflow_runs (id TEXT PRIMARY KEY, workflow_id INTEGER,"
+                 " name TEXT NOT NULL, trigger TEXT NOT NULL, dry_run INTEGER NOT NULL DEFAULT 0,"
+                 " status TEXT NOT NULL, phase TEXT, done INTEGER NOT NULL DEFAULT 0,"
+                 " total INTEGER NOT NULL DEFAULT 0, started_at REAL NOT NULL, finished_at REAL,"
+                 " counts TEXT, albums TEXT, notes TEXT, change_id INTEGER, error TEXT)")
+    conn.execute("CREATE INDEX IF NOT EXISTS workflow_runs_wf ON workflow_runs(workflow_id, started_at)")
+    conn.execute("CREATE TABLE IF NOT EXISTS workflow_seen (workflow_id INTEGER NOT NULL,"
+                 " directory TEXT NOT NULL, signature TEXT NOT NULL, outcome TEXT NOT NULL,"
+                 " at REAL NOT NULL, PRIMARY KEY (workflow_id, directory))")
     steps = {r[1] for r in conn.execute("PRAGMA table_info(staged_steps)")}
     if "after" not in steps:
         conn.execute("ALTER TABLE staged_steps ADD COLUMN after TEXT")

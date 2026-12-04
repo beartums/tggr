@@ -1,0 +1,216 @@
+"""Workflows (core/workflows.py): schedule, validation, and a whole ingest run."""
+import asyncio
+import datetime
+import subprocess
+
+import pytest
+
+from core import workflows as wf
+from core.config import settings
+from core.database import db
+from core.tagger import read_tags
+from tests.conftest import FFMPEG
+
+needs_ffmpeg = pytest.mark.skipif(not FFMPEG, reason="ffmpeg not available")
+
+
+# ── schedule ─────────────────────────────────────────────────────────────────
+
+def test_last_and_next_due():
+    sched = {"time": "01:00", "days": [0, 2]}             # Mon, Wed
+    wed_noon = datetime.datetime(2026, 12, 2, 12, 0)     # a Wednesday
+    assert wf.last_due(sched, wed_noon) == datetime.datetime(2026, 12, 2, 1, 0)
+    assert wf.next_due(sched, wed_noon) == datetime.datetime(2026, 12, 7, 1, 0)   # next Monday
+    tue = datetime.datetime(2026, 12, 1, 23, 0)
+    assert wf.last_due(sched, tue) == datetime.datetime(2026, 11, 30, 1, 0)
+    assert wf.last_due(None, tue) is None and wf.next_due(None, tue) is None
+
+
+def test_scheduler_runs_once_when_due(temp_db, monkeypatch):
+    started = []
+    monkeypatch.setattr(wf, "start", lambda w, trigger="manual", **k: started.append((w["id"], trigger)))
+    with db() as conn:
+        wid = conn.execute("INSERT INTO workflows (name, enabled, schedule, steps, last_due, created_at)"
+                           " VALUES ('x', 1, ?, '[]', ?, 0)",
+                           ('{"time": "01:00", "days": [0,1,2,3,4,5,6]}',
+                            datetime.datetime(2026, 12, 1, 1, 0).timestamp())).lastrowid
+    asyncio.run(wf._tick(datetime.datetime(2026, 12, 2, 1, 0, 20)))
+    asyncio.run(wf._tick(datetime.datetime(2026, 12, 2, 1, 0, 50)))
+    assert started == [(wid, "schedule")]
+    # Missed by more than the grace period (tggr was down): recorded, not run.
+    asyncio.run(wf._tick(datetime.datetime(2026, 12, 3, 9, 0)))
+    assert started == [(wid, "schedule")]
+
+
+def test_album_key_joins_disc_folders():
+    assert wf.album_key("/in/Album/CD2", "/in") == "/in/Album"
+    assert wf.album_key("/in/Album/Disc 1", "/in") == "/in/Album"
+    assert wf.album_key("/in/Album", "/in") == "/in/Album"
+
+
+# ── a whole run ──────────────────────────────────────────────────────────────
+
+def _mp3(path, **tags):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = [a for k, v in tags.items() for a in ("-metadata", f"{k}={v}")]
+    subprocess.run([FFMPEG, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "0.3",
+                    "-c:a", "libmp3lame", *meta, "-y", str(path)], check=True, capture_output=True)
+    return path
+
+
+def _release(rid, album, artist, titles, rg):
+    return {"mb_album_id": rid, "album": album, "album_artist": artist, "mb_album_artist_id": None,
+            "date": "1999-05-01", "barcode": None, "original_year": "1999", "year": "1999",
+            "country": "US", "rg_id": rg, "tag_list": [], "genre": "Rock", "discs": 1,
+            "tracks": [{"key": f"1-{i}", "disc": 1, "position": i, "number": str(i), "title": t,
+                        "artist": artist, "mb_artist_id": None, "mb_track_id": f"rec-{rid}-{i}",
+                        "mb_release_track_id": f"trk-{rid}-{i}", "duration": 0.3, "composer": None}
+                       for i, t in enumerate(titles, 1)]}
+
+
+A_ID, B_ID = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+RELEASES = {
+    A_ID: _release(A_ID, "Good Album", "Moon Band", ["One", "Two", "Three"], "rg-a"),
+    # Album B's only candidate has two more tracks than the folder: staged for review.
+    B_ID: _release(B_ID, "Long Album", "Other", ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"], "rg-b"),
+}
+
+
+@pytest.fixture()
+def ingest(client, tmp_path, monkeypatch):
+    music = tmp_path / "music"
+    (music / "Shared").mkdir(parents=True)
+    monkeypatch.setattr(settings, "music_dir", music)
+    client.patch("/api/config", json={
+        "library_roots": [str(music / "Shared")],
+        "rename_template": "{album_artist}/{album}/{track_number:02d} {title}",
+    })
+    inbox = music / "Ingest"
+    for i, t in enumerate(["One", "Two", "Three"], 1):
+        _mp3(inbox / "good" / f"0{i} {t}.mp3", title=t, artist="Moon Band", album="Good Album", track=str(i))
+    for i, t in enumerate(["Alpha", "Beta", "Gamma"], 1):
+        _mp3(inbox / "long" / f"0{i} {t}.mp3", title=t, artist="Other", album="Long Album", track=str(i))
+    _mp3(inbox / "nothing" / "01 x.mp3", title="x", artist="Nobody", album="Unknown Thing", track="1")
+
+    from api import lookup
+
+    async def fake_search(req):
+        with db() as conn:
+            album = conn.execute(f"SELECT album FROM tracks WHERE id = {req.track_ids[0]}").fetchone()[0]
+        ids = {"Good Album": [A_ID], "Long Album": [B_ID]}.get(album, [])
+        return {"candidates": [{"mb_album_id": i} for i in ids]}
+    monkeypatch.setattr(lookup, "_album_search", fake_search)
+    from core.providers import musicbrainz as mbp
+    monkeypatch.setattr(mbp, "get_release", lambda rid: RELEASES.get(rid))
+    monkeypatch.setattr(mbp, "release_genre", lambda rel: rel.get("genre"))
+    from core import lyricsgroups
+    monkeypatch.setattr(lyricsgroups, "look_up", lambda t, g, prefer="synced":
+                        {"status": "synced", "lyrics": f"[00:00.00] {t['title']}", "query": None})
+    sent = []
+    monkeypatch.setattr(wf, "send", lambda title, body: (sent.append((title, body)), (1, None))[1])
+    return {"music": music, "inbox": inbox, "sent": sent}
+
+
+def _workflow(client, ingest, **notify):
+    steps = [{"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
+             {"type": "move", "enabled": True, "library": str(ingest["music"] / "Shared")},
+             {"type": "notify", "enabled": True, "when": "always", **notify}]
+    r = client.post("/api/workflows", json={"name": "Ingest", "schedule": {"time": "01:00", "days": [0, 1, 2, 3, 4, 5, 6]},
+                                            "steps": steps})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _run(w, **kw):
+    async def go():
+        rid = wf.start(w, "manual", **kw)
+        await asyncio.gather(*wf._TASKS)
+        return rid
+    return wf.get_run(asyncio.run(go()))
+
+
+@needs_ffmpeg
+def test_ingest_run(client, ingest):
+    w = _workflow(client, ingest)
+    run = _run(w)
+    assert run["status"] == "done", run
+    by = {a["album"]: a for a in run["albums"]}
+    assert by["Good Album"]["outcome"] == "filed"
+    assert by["Long Album"]["outcome"] == "review"
+    assert "it has 5 tracks, you have 3" in by["Long Album"]["reasons"]
+    assert by["Unknown Thing"]["outcome"] == "no_match"
+
+    # Filed: tags, lyrics and the move written, in one History entry.
+    dest = ingest["music"] / "Shared" / "Moon Band" / "Good Album"
+    files = sorted(p.name for p in dest.iterdir())
+    assert files == ["01 One.mp3", "02 Two.mp3", "03 Three.mp3"]
+    tags = read_tags(str(dest / "02 Two.mp3"))
+    assert tags["album"] == "Good Album" and tags["year"] == "1999" and tags["mb_album_id"] == A_ID
+    assert tags["lyrics"].endswith("Two")
+    assert not (ingest["inbox"] / "good").exists()
+    hist = client.get("/api/library/history").json()
+    assert [h["summary"] for h in hist if "Workflow" in h["summary"]] == ["Workflow “Ingest”: 1 album"]
+    assert run["change_id"]
+
+    # Review: staged, not written; the files stay where they are.
+    assert read_tags(str(ingest["inbox"] / "long" / "01 Alpha.mp3"))["album"] == "Long Album"
+    assert client.get("/api/staged/count").json()["count"] == 3
+
+    # The report went out.
+    title, body = ingest["sent"][0]
+    assert "1 filed" in title and "1 to review" in title and "1 no match" in title
+    assert "Good Album" in body
+
+    # The next run leaves the handled folders alone.
+    again = _run(w)
+    assert again["albums"] == [] and again["counts"] == {"seen": 2}
+    assert len(ingest["sent"]) == 2
+
+
+@needs_ffmpeg
+def test_dry_run_changes_nothing(client, ingest):
+    w = _workflow(client, ingest)
+    run = _run(w, dry_run=True)
+    by = {a["album"]: a for a in run["albums"]}
+    assert by["Good Album"]["outcome"] == "filed"
+    assert by["Good Album"]["dest"] == str(ingest["music"] / "Shared" / "Moon Band" / "Good Album")
+    assert (ingest["inbox"] / "good" / "01 One.mp3").exists()
+    assert client.get("/api/staged/count").json()["count"] == 0
+    with db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM workflow_seen").fetchone()[0] == 0
+    assert "dry run" in ingest["sent"][0][0]
+
+
+@needs_ffmpeg
+def test_destination_taken_holds_the_move(client, ingest):
+    taken = _mp3(ingest["music"] / "Shared" / "Moon Band" / "Good Album" / "02 Two.mp3", title="Two")
+    w = _workflow(client, ingest)
+    run = _run(w)
+    good = next(a for a in run["albums"] if a["album"] == "Good Album")
+    assert good["outcome"] == "held"
+    assert any("already in" in r for r in good["reasons"])
+    # Tags written in place; nothing overwritten.
+    assert read_tags(str(ingest["inbox"] / "good" / "02 Two.mp3"))["mb_album_id"] == A_ID
+    assert read_tags(str(taken)).get("mb_album_id") in (None, "")
+
+
+def test_validation(client, tmp_path, monkeypatch):
+    music = tmp_path / "music"
+    (music / "In").mkdir(parents=True)
+    monkeypatch.setattr(settings, "music_dir", music)
+    bad = client.post("/api/workflows", json={"name": "x", "steps": [{"type": "scan", "folder": "/etc"}]})
+    assert bad.status_code == 400 and "music directory" in bad.json()["detail"]
+    steps = [{"type": "scan", "folder": str(music / "In")}, {"type": "move", "enabled": False},
+             {"type": "match", "stage_at": 0.99, "apply_at": 0.95}]
+    bad = client.post("/api/workflows", json={"name": "x", "steps": steps})
+    assert bad.status_code == 400 and "at least Stage at" in bad.json()["detail"]
+    bad = client.post("/api/workflows", json={"name": "x", "schedule": {"time": "25:00", "days": [1]},
+                                              "steps": steps[:2]})
+    assert bad.status_code == 400
+    ok = client.post("/api/workflows", json={"name": "x", "steps": steps[:2]})
+    assert ok.status_code == 200 and ok.json()["schedule"] is None
+
+
+def test_notify_test_needs_a_target(client):
+    r = client.post("/api/workflows/notify/test")
+    assert r.status_code == 400 and "No notification targets" in r.json()["detail"]
