@@ -35,6 +35,7 @@ from api.backup import router as backup_router
 from api.groups import router as groups_router
 from api.home import router as home_router
 from api.sources import router as sources_router
+from api.workflows import router as workflows_router
 
 
 @asynccontextmanager
@@ -47,14 +48,18 @@ async def lifespan(app: FastAPI):
     seal_existing()
     init_db()
     mark_interrupted()
+    from core import workflows
+    workflows.mark_interrupted()
     task = asyncio.create_task(auto_scan_loop())
     keep = asyncio.create_task(retention_loop())
+    sched = asyncio.create_task(workflows.scheduler_loop())
     asyncio.get_running_loop().run_in_executor(None, _reconcile_covers)
     try:
         yield
     finally:
         task.cancel()
         keep.cancel()
+        sched.cancel()
 
 
 def _reconcile_covers() -> None:
@@ -204,6 +209,7 @@ app.include_router(backup_router, prefix="/api/backup", tags=["backup"])
 app.include_router(groups_router, prefix="/api/groups", tags=["groups"])
 app.include_router(home_router, prefix="/api/home", tags=["home"])
 app.include_router(sources_router, prefix="/api/sources", tags=["sources"])
+app.include_router(workflows_router, prefix="/api/workflows", tags=["workflows"])
 
 # Serve built frontend assets (production only — dev uses Vite's server)
 _static = os.path.join(os.path.dirname(__file__), "static")

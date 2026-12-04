@@ -34,11 +34,13 @@ export const APP_HTML = `
       <nav class="settings-tabs" role="tablist">
         <button class="settings-tab active" data-tab="settings" role="tab">Settings</button>
         <button class="settings-tab" data-tab="background" role="tab">Background <span id="bg-dot" class="bg-dot" hidden></span></button>
+        <button class="settings-tab" data-tab="workflows" role="tab">Workflows</button>
         <button class="settings-tab" data-tab="about" role="tab">About</button>
       </nav>
       <button id="settings-modal-close" class="btn btn-ghost btn-icon" aria-label="Close settings">✕</button>
     </div>
     <div id="pane-background" class="settings-sidebar-body settings-pane" hidden></div>
+    <div id="pane-workflows" class="settings-sidebar-body settings-pane" hidden></div>
     <div id="pane-about" class="settings-sidebar-body settings-pane" hidden></div>
     <div id="pane-settings" class="settings-sidebar-body settings-pane">
       <nav class="settings-subnav" role="tablist" aria-label="Settings sections">

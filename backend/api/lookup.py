@@ -451,36 +451,49 @@ class AlbumApply(BaseModel):
     genre: Optional[str] = None              # the genres to write instead of the release's (some left out)
 
 
+def release_changes(conn, rel: dict, pairs: dict[int, str], unpaired: list[int], fields,
+                    original_year: bool = True, keep=(), genre: str | None = None):
+    """
+    The tag changes a release gives each track, against the tags as staged:
+    (rows by id, [(row, {field: value})] for tracks with something to change,
+    errors). Also used by workflows (core/workflows.py).
+    """
+    from api.tags import _rows
+    by_key = {t["key"]: t for t in rel["tracks"]}
+    errors: list[dict] = []
+    targets = {**{tid: by_key.get(key) for tid, key in pairs.items()}, **{tid: None for tid in unpaired}}
+    rows = {r["id"]: r for r in _rows(conn, list(targets))}
+    entries = staging.load(conn, list(rows))
+    todo = []
+    for tid, mb in targets.items():
+        row = rows.get(tid)
+        if not row or (tid in pairs and not mb):
+            errors.append({"id": tid, "error": "unknown track or release track"})
+            continue
+        eff = staging.effective(row, entries.get(tid))
+        tags = albummatch.tags_for(rel, mb, original_year)
+        if genre is not None:
+            tags = {k: v for k, v in tags.items() if k != "genre"} | ({"genre": genre} if genre.strip() else {})
+        change = {f: tags[f] for f in fields if f in tags and (eff.get(f) or "") != tags[f]
+                  and not (f in keep and (eff.get(f) or "").strip())}
+        if change:
+            todo.append((row, change))
+    return rows, todo, errors
+
+
 @router.post("/album/apply")
 async def album_apply(req: AlbumApply):
     """Stage the chosen pairs' tags as one step; cover art (optional) is written now."""
-    from api.tags import _finish, _rows
+    from api.tags import _finish
     rel = await asyncio.to_thread(_release, req.mb_album_id)
     if "genre" in req.fields:
         await asyncio.to_thread(mbp.release_genre, rel)
-    by_key = {t["key"]: t for t in rel["tracks"]}
     fields = [f for f in req.fields if f in albummatch.FIELDS]
     if not fields and not req.cover:
         raise HTTPException(400, "Nothing chosen: pick tags or cover art")
-    errors: list[dict] = []
-    targets = {**{tid: by_key.get(key) for tid, key in req.pairs.items()}, **{tid: None for tid in req.unpaired}}
     with db() as conn:
-        rows = {r["id"]: r for r in _rows(conn, list(targets))}
-        entries = staging.load(conn, list(rows))
-        todo = []
-        for tid, mb in targets.items():
-            row = rows.get(tid)
-            if not row or (tid in req.pairs and not mb):
-                errors.append({"id": tid, "error": "unknown track or release track"})
-                continue
-            eff = staging.effective(row, entries.get(tid))
-            tags = albummatch.tags_for(rel, mb, req.original_year)
-            if req.genre is not None:
-                tags = {k: v for k, v in tags.items() if k != "genre"} | ({"genre": req.genre} if req.genre.strip() else {})
-            change = {f: tags[f] for f in fields if f in tags and (eff.get(f) or "") != tags[f]
-                      and not (f in req.keep and (eff.get(f) or "").strip())}
-            if change:
-                todo.append((row, change))
+        rows, todo, errors = release_changes(conn, rel, req.pairs, req.unpaired, fields,
+                                             req.original_year, req.keep, req.genre)
         res: dict = {"staged": True}
         if todo:
             step = staging.Step(conn, f"MusicBrainz: {rel['album']} ({len(todo)} tracks)")

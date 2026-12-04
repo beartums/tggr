@@ -129,6 +129,11 @@ class AppSettings(BaseModel):
     # What the No cover source check counts (its ⚙): albums looked up with nothing found.
     sources_view_not_found: bool = True
     sources_view_not_found_before: str = ""
+    # Workflows (core/workflows.py): where run reports go -- Apprise URLs, one per
+    # line (mailto://, discord://, ntfy://...; a secret: they carry tokens) -- and
+    # tggr's own address, for the link in each report.
+    notify_urls: str = ""
+    public_url: str = ""
 
 
 # Album sources: where covers come from (Settings → Album sources), and what each may fill.

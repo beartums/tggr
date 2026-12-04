@@ -2056,3 +2056,23 @@ button.scan-status[hidden] { display: none; }
   border: 3px solid rgba(127, 127, 127, .35); border-top-color: var(--accent, #4f8cff); animation: undo-spin 0.9s linear infinite; }
 @keyframes undo-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .undo-spin { animation: none; } }
+
+/* Settings → Workflows (workflows.ts) */
+.wf-card { margin-bottom: 8px; }
+.wf-card .bg-card-head { gap: 8px; }
+.wf-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.wf-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); margin-right: 6px; vertical-align: middle; }
+.wf-dot.on { background: var(--accent); }
+.wf-last { margin-top: 4px; font-size: 12px; }
+.wf-runs .wf-run { cursor: pointer; }
+.wf-runs .wf-run:hover { background: var(--bg-hover, rgba(127,127,127,.08)); }
+.wf-detail td { padding: 6px 10px 10px; }
+.wf-album { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.wf-album:last-child { border-bottom: 0; }
+.wf-editor .field-label { display: block; margin: 6px 0; }
+.wf-sub { font-weight: 600; margin: 14px 0 4px; }
+.wf-num { width: 5em; }
+.wf-buttons { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.wf-spacer { flex: 1; }
+.wf-danger { color: var(--danger, #c0392b); }
+#wf-urls { width: 100%; font-family: var(--mono, monospace); }

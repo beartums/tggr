@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Workflows** (Settings → Workflows): an ingest that runs on a schedule (days
+  and a time, the server's clock) or by hand. It scans a folder, matches each
+  album folder on MusicBrainz, stages the tags at 95% fit or better, and at 98%
+  — every track paired, the same track count, no different album close behind
+  — looks up lyrics, moves it into a library by its layout and writes it all:
+  one History entry per run, so one undo. Weaker matches wait in Review; folders
+  still being copied wait for the next run; folders a run handled are skipped
+  until their files change. **Dry run** reports what would happen and changes
+  nothing. Each run lists every album's outcome and why; a report goes to any
+  Apprise target (email, Discord, ntfy…), set under Notifications.
 - **Match album: leave releases out, match more, find more.** ⊘ on a release
   leaves it out (struck, at the bottom, not scored) and the next one is scored
   instead; **Match N more** scores the next batch; **Find N more** fetches the
