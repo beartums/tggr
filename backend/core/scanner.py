@@ -57,7 +57,7 @@ _UPSERT = """
                             mb_track_id, mb_artist_id, mb_album_id, mb_album_artist_id,
                             mb_release_group_id, mb_release_track_id,
                             rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak,
-                            mb_disc_id, cd_toc, barcode, isrc, rip_match, rip_quality, scanned_at
+                            mb_disc_id, cd_toc, barcode, isrc, rip_match, rip_quality, scanned_at, first_scanned_at
                         ) VALUES (
                             :path, :filename, :directory, :format, :size, :mtime, :duration,
                             :bitrate, :sample_rate, :channels,
@@ -67,7 +67,7 @@ _UPSERT = """
                             :mb_track_id, :mb_artist_id, :mb_album_id, :mb_album_artist_id,
                             :mb_release_group_id, :mb_release_track_id,
                             :rg_track_gain, :rg_track_peak, :rg_album_gain, :rg_album_peak,
-                            :mb_disc_id, :cd_toc, :barcode, :isrc, :rip_match, :rip_quality, :scanned_at
+                            :mb_disc_id, :cd_toc, :barcode, :isrc, :rip_match, :rip_quality, :scanned_at, :scanned_at
                         )
                         ON CONFLICT(path) DO UPDATE SET
                             filename     = excluded.filename,
@@ -114,6 +114,7 @@ _UPSERT = """
                             rip_match = excluded.rip_match,
                             rip_quality = excluded.rip_quality,
                             scanned_at   = excluded.scanned_at
+                            -- first_scanned_at: set on insert only, kept ever after
 """
 
 

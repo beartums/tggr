@@ -36,13 +36,14 @@ STAGEABLE = _WRITABLE
 _ALL_COLUMNS = [
     "id", "path", "filename", "directory", "format", "size", "mtime", "duration",
     "bitrate", "sample_rate", "channels",
-    *TAG_FIELDS, *_MB_FIELDS, *READ_LATE_FIELDS, "scanned_at", "tagged_at",
+    *TAG_FIELDS, *_MB_FIELDS, *READ_LATE_FIELDS, "scanned_at", "tagged_at", "first_scanned_at",
 ]
 
 
 def snapshot(row) -> dict:
     """Full dict snapshot of a track row (sqlite3.Row or dict)."""
-    return {k: row[k] for k in _ALL_COLUMNS}
+    have = set(row.keys())
+    return {k: (row[k] if k in have else None) for k in _ALL_COLUMNS}
 
 
 def log_change(conn, kind: str, summary: str, snapshots: list[dict],

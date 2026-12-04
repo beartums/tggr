@@ -35,6 +35,8 @@ export const COL_DEFS: ColDef[] = [
   }},
   { key: 'cover',        label: 'Cover',        cls: 'col-cover', render: t => !t.has_cover ? '' :
     `<span title="Embedded cover art">${t.cover_width ? `${t.cover_width}×${t.cover_height}` : '?'}${t.cover_bytes ? ` · ${fmtBytes(t.cover_bytes)}` : ''}</span>` },
+  { key: 'first_scanned', label: 'First scanned', cls: 'col-added', render: t => !t.first_scanned_at ? '' :
+    `<span title="First scanned ${esc(new Date(t.first_scanned_at * 1000).toLocaleString())} (tracks from before this was recorded: the file's creation date)">${esc(new Date(t.first_scanned_at * 1000).toLocaleDateString())}</span>` },
   { key: 'source',       label: 'Source Folder', cls: 'col-source', render: t =>
     `<span title="${esc(t.directory)}">${t.read_only ? '🔒 ' : ''}${esc(sourcePath(t.directory))}</span>` },
 ]

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **First scanned** date per track: set when a scan first finds a file and kept
+  through rescans and tggr's own moves. Tracks from before this get their file's
+  creation date (read from the share in the background after upgrading), else
+  its modified date. A **First scanned** column (sortable) in the track list.
 - **Settings → Log**: tggr's own log in the app — the last 5,000 records since
   it started, filtered by level (Debug/Info/Warning/Error) and text, with API
   request lines on demand, Follow (new lines every 2 s) and Download. Keys,

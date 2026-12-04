@@ -50,6 +50,7 @@ export interface Track {
   rip_quality?: string | null
   folder_cover?: boolean          // the folder has a cover image
   scanned_at: number
+  first_scanned_at?: number | null   // when the scanner first saw it (older tracks: the file's creation time)
   tagged_at: number | null
   // Edits held for review (null when none). The UI overlays these on the
   // fields above and keeps the on-file values in _orig.
