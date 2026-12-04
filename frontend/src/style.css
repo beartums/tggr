@@ -457,6 +457,7 @@ body.resizing-pane, body.resizing-pane * { cursor: col-resize !important; user-s
 .col-genre  { width: 100px; }
 .col-format { width: 56px; font-size: 11px; color: var(--text-muted); font-weight: 500; }
 .col-dur    { width: 58px; text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.col-added  { width: 92px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .col-lyrics { width: 80px; }
 .col-view { width: 300px; font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track-table td.col-view { max-width: none; }   /* the view's point: never squeezed away */

@@ -189,6 +189,7 @@ _SORT = {
     **{c: f"CAST({c} AS INTEGER)" for c in ("year", "track_number", "disc_number", "bpm")},
     **{c: c for c in ("bitrate", "sample_rate", "channels", "duration")},
     "source": "directory COLLATE NOCASE",
+    "first_scanned": "first_scanned_at",
     "cover": "COALESCE(cover_bytes, 0)",
     # none < plain < synced ("[mm:ss" timestamps)
     "has_lyrics": f"CASE WHEN {_blank('lyrics')} THEN 0 WHEN lyrics GLOB '*[[][0-9][0-9]:[0-9][0-9]*' THEN 2 ELSE 1 END",

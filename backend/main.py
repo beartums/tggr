@@ -57,6 +57,7 @@ async def lifespan(app: FastAPI):
     keep = asyncio.create_task(retention_loop())
     sched = asyncio.create_task(workflows.scheduler_loop())
     asyncio.get_running_loop().run_in_executor(None, _reconcile_covers)
+    asyncio.get_running_loop().run_in_executor(None, _fill_first_scanned)
     try:
         yield
     finally:
@@ -78,6 +79,20 @@ def _reconcile_covers() -> None:
             conn.close()
     except Exception:  # noqa: BLE001 -- a convenience; never stop the app over it
         logging.getLogger(__name__).exception("folder cover reconcile failed")
+
+
+def _fill_first_scanned() -> None:
+    """Startup, in the background: tracks from before first_scanned_at get their file's creation time."""
+    from core.database import get_conn
+    from core.firstseen import backfill
+    try:
+        conn = get_conn()
+        try:
+            backfill(conn)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 -- a convenience; never stop the app over it
+        logging.getLogger(__name__).exception("first-scanned backfill failed")
 
 
 class AuthMiddleware:

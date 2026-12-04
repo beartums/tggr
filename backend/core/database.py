@@ -75,6 +75,7 @@ def _migrate(conn) -> None:
         ("rip_match", "TEXT"),
         ("rip_quality", "TEXT"),
         ("label", "TEXT"),
+        ("first_scanned_at", "REAL"),  # when the scanner first saw it (core/firstseen.py)
     ):
         if col not in have:
             conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
