@@ -474,6 +474,9 @@ export interface WfRun {
   counts: Record<string, number>; albums: WfAlbum[]; notes: string[]; change_id: number | null; error: string | null
 }
 
+/** One record of tggr's own log (core/logbuffer.py). */
+export interface LogRecord { seq: number; ts: number; level: string; name: string; msg: string; access: boolean }
+
 export interface LibraryInfo {
   path: string; name: string; parent: string; active: boolean; writable: boolean; tracks: number
   layout: boolean                    // checked against a layout (Quality → Not in layout)
@@ -765,7 +768,14 @@ export const api = {
     runs: (limit = 20) => request<WfRun[]>('GET', `/api/workflows/runs?limit=${limit}`),
     getRun: (id: string) => request<WfRun>('GET', `/api/workflows/runs/${id}`),
     cancel: (id: string) => request<{ cancelling: boolean }>('POST', `/api/workflows/runs/${id}/cancel`),
-    testNotify: () => request<{ sent: number }>('POST', '/api/workflows/notify/test'),
+    testNotify: (urls?: string) => request<{ sent: number }>('POST', '/api/workflows/notify/test', { urls }),
+    testWorkflowNotify: (id: number, urls?: string) => request<{ sent: number }>('POST', `/api/workflows/${id}/notify/test`, { urls }),
+  },
+
+  logs: {
+    get: (q: { after?: number; level?: string; q?: string; access?: boolean }) =>
+      request<{ records: LogRecord[]; last: number; kept: number; capacity: number; since: number }>('GET',
+        '/api/logs?' + new URLSearchParams({ after: String(q.after ?? 0), level: q.level ?? 'DEBUG', q: q.q ?? '', access: String(!!q.access) })),
   },
 
   groups: {

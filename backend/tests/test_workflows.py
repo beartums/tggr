@@ -107,14 +107,14 @@ def ingest(client, tmp_path, monkeypatch):
     monkeypatch.setattr(lyricsgroups, "look_up", lambda t, g, prefer="synced":
                         {"status": "synced", "lyrics": f"[00:00.00] {t['title']}", "query": None})
     sent = []
-    monkeypatch.setattr(wf, "send", lambda title, body: (sent.append((title, body)), (1, None))[1])
+    monkeypatch.setattr(wf, "send", lambda urls, title, body: (sent.append((title, body, urls)), (1, None))[1])
     return {"music": music, "inbox": inbox, "sent": sent}
 
 
 def _workflow(client, ingest, **notify):
     steps = [{"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
              {"type": "move", "enabled": True, "library": str(ingest["music"] / "Shared")},
-             {"type": "notify", "enabled": True, "when": "always", **notify}]
+             {"type": "notify", "enabled": True, "when": "always", "urls": "json://wf.example/hook", **notify}]
     r = client.post("/api/workflows", json={"name": "Ingest", "schedule": {"time": "01:00", "days": [0, 1, 2, 3, 4, 5, 6]},
                                             "steps": steps})
     assert r.status_code == 200, r.text
@@ -157,7 +157,8 @@ def test_ingest_run(client, ingest):
     assert client.get("/api/staged/count").json()["count"] == 3
 
     # The report went out.
-    title, body = ingest["sent"][0]
+    title, body, urls = ingest["sent"][0]
+    assert urls == "json://wf.example/hook"
     assert "1 filed" in title and "1 to review" in title and "1 no match" in title
     assert "Good Album" in body
 
@@ -212,5 +213,27 @@ def test_validation(client, tmp_path, monkeypatch):
 
 
 def test_notify_test_needs_a_target(client):
-    r = client.post("/api/workflows/notify/test")
+    r = client.post("/api/workflows/notify/test", json={})
     assert r.status_code == 400 and "No notification targets" in r.json()["detail"]
+
+
+def test_notify_targets_are_per_workflow_and_hidden(client, tmp_path, monkeypatch):
+    music = tmp_path / "music"
+    (music / "In").mkdir(parents=True)
+    monkeypatch.setattr(settings, "music_dir", music)
+    client.patch("/api/config", json={"notify_urls": "json://default.example/x"})
+    steps = [{"type": "scan", "folder": str(music / "In")}, {"type": "move", "enabled": False},
+             {"type": "notify", "enabled": True, "when": "always", "urls": "json://own.example/secret"}]
+    w = client.post("/api/workflows", json={"name": "x", "steps": steps}).json()
+    note = next(s for s in w["steps"] if s["type"] == "notify")
+    assert note["urls_set"] is True and "urls" not in note            # never sent back
+    assert "secret" not in client.get("/api/workflows").text
+    assert wf.targets(wf.get(w["id"])) == "json://own.example/secret"
+    # Saving without urls keeps them; "" removes them and the default applies.
+    steps[2] = {"type": "notify", "enabled": True, "when": "changes"}
+    client.put(f"/api/workflows/{w['id']}", json={"name": "x", "steps": steps})
+    assert wf.targets(wf.get(w["id"])) == "json://own.example/secret"
+    steps[2]["urls"] = ""
+    w = client.put(f"/api/workflows/{w['id']}", json={"name": "x", "steps": steps}).json()
+    assert next(s for s in w["steps"] if s["type"] == "notify")["urls_set"] is False
+    assert wf.targets(wf.get(w["id"])) == "json://default.example/x"

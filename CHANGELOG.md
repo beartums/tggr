@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Settings → Log**: tggr's own log in the app — the last 5,000 records since
+  it started, filtered by level (Debug/Info/Warning/Error) and text, with API
+  request lines on demand, Follow (new lines every 2 s) and Download. Keys,
+  tokens, URL passwords and Discord webhook tokens are masked.
+- **Workflow notifications per workflow**: each workflow can have its own
+  Apprise targets (with its own Send test); a workflow without them uses the
+  default targets under Settings → Workflows → Notifications. Targets are
+  stored encrypted and never shown again.
 - **Workflows** (Settings → Workflows): an ingest that runs on a schedule (days
   and a time, the server's clock) or by hand. It scans a folder, matches each
   album folder on MusicBrainz, stages the tags at 95% fit or better, and at 98%

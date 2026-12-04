@@ -15,6 +15,8 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("tggr")
+from core.logbuffer import install as _keep_log
+_keep_log()               # Settings → Log (core/logbuffer.py)
 
 from core.config import settings
 from core.database import init_db
@@ -36,6 +38,7 @@ from api.groups import router as groups_router
 from api.home import router as home_router
 from api.sources import router as sources_router
 from api.workflows import router as workflows_router
+from api.logs import router as logs_router
 
 
 @asynccontextmanager
@@ -210,6 +213,7 @@ app.include_router(groups_router, prefix="/api/groups", tags=["groups"])
 app.include_router(home_router, prefix="/api/home", tags=["home"])
 app.include_router(sources_router, prefix="/api/sources", tags=["sources"])
 app.include_router(workflows_router, prefix="/api/workflows", tags=["workflows"])
+app.include_router(logs_router, prefix="/api/logs", tags=["logs"])
 
 # Serve built frontend assets (production only — dev uses Vite's server)
 _static = os.path.join(os.path.dirname(__file__), "static")
