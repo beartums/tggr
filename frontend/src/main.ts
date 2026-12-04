@@ -36,6 +36,7 @@ import { renderHome } from './home'
 import { openGroupMembership, renderGroups, wireGroups, readGroups } from './groups'
 import { renderBackground, renderAbout, wireBackground } from './background'
 import { renderWorkflows, stopWorkflows, wireWorkflows } from './workflows'
+import { renderLogs, stopLogs, wireLogs } from './logs'
 import { wirePathDiff } from './pathdiff'
 import { initFilterBar, filterParams, filtersActive, refreshFormats, refreshGroups, filtersKey, setFiltersFromKey, setRetryDays } from './filterbar'
 import { ICON } from './icons'
@@ -4720,11 +4721,13 @@ function closeSettings() {
   settingsBaseline = null
   if (bgTimer) { clearInterval(bgTimer); bgTimer = null }
   stopWorkflows()
+  stopLogs()
 }
 
 const paneBackground = document.getElementById('pane-background')!
 const paneAbout = document.getElementById('pane-about')!
 const paneWorkflows = document.getElementById('pane-workflows')!
+const paneLogs = document.getElementById('pane-logs')!
 let bgTimer: ReturnType<typeof setInterval> | null = null
 
 async function refreshBackground() {
@@ -4746,6 +4749,8 @@ function showSettingsTab(tab: string) {
   if (tab === 'about') renderAbout(paneAbout)
   if (tab === 'workflows') renderWorkflows(paneWorkflows)
   else stopWorkflows()
+  if (tab === 'logs') renderLogs(paneLogs)
+  else stopLogs()
 }
 
 settingsModal.querySelector('.settings-tabs')!.addEventListener('click', (e) => {
@@ -4754,13 +4759,14 @@ settingsModal.querySelector('.settings-tabs')!.addEventListener('click', (e) => 
 })
 wireBackground(paneBackground, refreshBackground)
 wireWorkflows(paneWorkflows)
+wireLogs(paneLogs)
 wirePathDiff(document.body)
 scanStatusEl.addEventListener('click', async () => {
   if (!settingsModal.classList.contains('open')) await openSettings()
   showSettingsTab('background')
 })
 // A workflow report's link (core/workflows.py): open Settings → Workflows.
-if (location.hash === '#workflows') openSettings().then(() => showSettingsTab('workflows'))
+if (location.hash === '#workflows' || location.hash === '#logs') openSettings().then(() => showSettingsTab(location.hash.slice(1)))
 // A scan already running when the page loads (auto-scan, another tab).
 api.jobs.list().then(jobs => {
   const active = jobs.find(j => (!j.kind || j.kind === 'scan') && (j.status === 'running' || j.status === 'pending'))
@@ -5078,7 +5084,7 @@ function showHome(record = true) {
     scanAll: () => scanBtn.click(),
     settings: async (section) => {
       await openSettings()
-      if (section === 'background' || section === 'about' || section === 'workflows') showSettingsTab(section)
+      if (section === 'background' || section === 'about' || section === 'workflows' || section === 'logs') showSettingsTab(section)
       else { showSettingsTab('settings'); if (section) showSettingsSection(section) }
     },
     about: async () => { await openSettings(); showSettingsTab('about') },

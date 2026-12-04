@@ -17,7 +17,8 @@ with its own settings (stored as a list so later versions can reorder them):
   lyrics  LRCLIB for the matched tracks (after the tags, so the lookup asks
           with the right artist and title).
   move    to a library, where its layout puts each file.
-  notify  a report through Apprise (Settings → Workflows → Notifications).
+  notify  a report through Apprise: the workflow's own targets, else the
+          default targets (Settings → Workflows → Notifications).
 
 Everything for the albums that go through is staged first and written in one
 go at the end, so the whole run is one History entry (one undo). A dry run
@@ -46,7 +47,7 @@ DEFAULT_STEPS = [
     {"type": "match", "stage_at": 0.95, "apply_at": 0.98, "margin": 0.02, "tries": 6, "original_year": True},
     {"type": "lyrics", "enabled": True, "prefer": "synced"},
     {"type": "move", "enabled": True, "library": ""},
-    {"type": "notify", "enabled": True, "when": "always"},
+    {"type": "notify", "enabled": True, "when": "always", "urls": ""},   # urls: sealed, never sent out
 ]
 GRACE = 3 * 3600          # a scheduled run missed (tggr down) still runs this long after
 TICK = 30                 # scheduler wake-up, seconds
@@ -120,7 +121,20 @@ def check(name: str, schedule: dict | None, steps: list[dict]) -> tuple[dict | N
     notify["enabled"] = bool(notify["enabled"])
     if notify["when"] not in ("always", "changes", "problems"):
         raise WorkflowError("Notify: always, changes or problems")
+    notify["urls"] = str(notify.get("urls") or "")
     return schedule, out
+
+
+def public(w: dict | None) -> dict | None:
+    """A workflow as the API shows it: its notification URLs only as set or not."""
+    if w is None:
+        return None
+    steps = []
+    for s in w["steps"]:
+        if s["type"] == "notify":
+            s = {k: v for k, v in s.items() if k != "urls"} | {"urls_set": bool(s.get("urls"))}
+        steps.append(s)
+    return {**w, "steps": steps}
 
 
 def _row(r) -> dict:
@@ -133,7 +147,7 @@ def _row(r) -> dict:
 
 def list_all() -> list[dict]:
     with db() as conn:
-        rows = [_row(r) for r in conn.execute("SELECT * FROM workflows ORDER BY name COLLATE NOCASE")]
+        rows = [public(_row(r)) for r in conn.execute("SELECT * FROM workflows ORDER BY name COLLATE NOCASE")]
         for w in rows:
             last = conn.execute("SELECT id, status, started_at, finished_at, counts, dry_run, trigger FROM workflow_runs"
                                 " WHERE workflow_id = ? ORDER BY started_at DESC LIMIT 1", (w["id"],)).fetchone()
@@ -150,7 +164,16 @@ def get(wid: int) -> dict | None:
 
 
 def save(wid: int | None, name: str, enabled: bool, schedule: dict | None, steps: list[dict]) -> dict:
+    """Save a workflow. Its notify step's urls: absent/None keeps the saved ones,
+    "" removes them, anything else replaces them (stored sealed, core/secrets.py)."""
+    from core import secrets
+    sent = next((s for s in steps if s.get("type") == "notify"), {})
+    old = get(wid) if wid is not None else None
+    keep = next((s.get("urls", "") for s in (old or {}).get("steps", []) if s["type"] == "notify"), "")
+    urls = keep if sent.get("urls") is None else secrets.seal(str(sent["urls"]).strip())
+    steps = [{**s, "urls": ""} if s.get("type") == "notify" else s for s in steps]
     schedule, steps = check(name, schedule, steps)
+    _step(steps, "notify")["urls"] = urls
     # Due times already past don't fire on save: the first run is the next one.
     due = last_due(schedule, datetime.datetime.now())
     stamp = due.timestamp() if due else None
@@ -166,7 +189,7 @@ def save(wid: int | None, name: str, enabled: bool, schedule: dict | None, steps
                                                json.dumps(steps), stamp, wid)).rowcount
             if not n:
                 raise WorkflowError("No such workflow")
-    return get(wid)
+    return public(get(wid))
 
 
 def delete(wid: int) -> bool:
@@ -737,12 +760,22 @@ def wants(when: str, run: dict) -> bool:
     return True
 
 
-def send(title: str, body: str) -> tuple[int, str | None]:
-    """Send through every configured Apprise URL: (targets, error or None)."""
+def targets(w: dict | None) -> str:
+    """A workflow's notification URLs (unsealed), else the default targets."""
+    from core import secrets
     from api.config import _load
-    urls = [u.strip() for u in _load().notify_urls.splitlines() if u.strip() and not u.strip().startswith("#")]
+    own = ""
+    if w:
+        own = next((s.get("urls", "") for s in w["steps"] if s["type"] == "notify"), "")
+        own = secrets.unseal(own, "workflow notify urls") if own else ""
+    return own or _load().notify_urls
+
+
+def send(urls_text: str, title: str, body: str) -> tuple[int, str | None]:
+    """Send through each Apprise URL in urls_text (one per line): (targets, error or None)."""
+    urls = [u.strip() for u in (urls_text or "").splitlines() if u.strip() and not u.strip().startswith("#")]
     if not urls:
-        return 0, "No notification targets: add one under Settings → Workflows"
+        return 0, "No notification targets: add some to the workflow, or default ones under Settings → Workflows"
     import apprise
     ap = apprise.Apprise()
     bad = [u.split("://")[0] + "://…" for u in urls if not ap.add(u)]
@@ -758,7 +791,7 @@ def notify_run(run: dict | None, w: dict) -> None:
         return
     from api.config import _load
     title, body = report_text(run, _load().public_url)
-    _, err = send(title, body)
+    _, err = send(targets(get(w["id"]) or w), title, body)   # as saved: w may be the public copy
     if err:
         logger.warning("workflow %s notification: %s", w["name"], err)
         with db() as conn:

@@ -136,8 +136,8 @@ function draw() {
     </div>
     <div class="settings-section">
       <div class="settings-section-title">Notifications</div>
-      <p class="settings-hint">Where run reports go: <span class="settings-link">Apprise</span> URLs, one per line — e.g. <code>discord://webhook_id/token</code>, <code>ntfys://ntfy.sh/topic</code>, <code>mailtos://user:pass@example.com</code>.</p>
-      <label class="field-label">Targets
+      <p class="settings-hint">Run reports go to a workflow's own targets (set in the workflow), else to these default ones. Targets are <span class="settings-link">Apprise</span> URLs, one per line — e.g. <code>discord://webhook_id/token</code>, <code>ntfys://ntfy.sh/topic</code>, <code>mailtos://user:pass@example.com</code>.</p>
+      <label class="field-label">Default targets
         <textarea id="wf-urls" rows="3" spellcheck="false" autocomplete="off" placeholder="${s.notifySet ? 'Saved — type to replace' : 'One URL per line'}"></textarea></label>
       <label class="field-label">tggr's address, for the link in each report
         <input id="wf-public" type="text" spellcheck="false" placeholder="https://tggr.example.com" value="${esc(s.publicUrl)}" /></label>
@@ -156,7 +156,8 @@ function runsTable(): string {
     const open = s.open.has(r.id)
     const d = s.details.get(r.id)
     const trig = r.dry_run ? 'dry run' : r.trigger === 'schedule' ? 'scheduled' : 'by hand'
-    const took = r.finished_at ? `${Math.max(1, Math.round((r.finished_at - r.started_at) / 60))} min` : '…'
+    const secs = r.finished_at ? Math.round(r.finished_at - r.started_at) : null
+    const took = secs === null ? '…' : secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`
     return `<tr class="wf-run" data-wf-open="${esc(r.id)}" title="Click for each album">
         <td>${esc(fmtTime(r.started_at))}</td><td>${esc(r.name)} <span class="ma-dim">${trig}</span></td>
         <td><span class="mb-score ${STATUS_CLS[r.status] ?? ''}">${esc(r.status)}</span></td>
@@ -233,8 +234,14 @@ function editor(): string {
     </select></label>
 
     <div class="wf-sub">5 · Notify</div>
-    <div class="tog-row">${tog('data-wf-flag="notify"', !!nt.enabled, 'Send a report', 'To the targets under Notifications')}
+    <div class="tog-row">${tog('data-wf-flag="notify"', !!nt.enabled, 'Send a report', "To this workflow's targets, else the default ones")}
       ${pick('when', String(nt.when), [['always', 'Every run', 'Even when there was nothing new'], ['changes', 'When something changed', 'Something filed, staged or failed'], ['problems', 'Only problems', 'Something to review, unmatched, held or failed']])}</div>
+    <label class="field-label">This workflow's targets
+      <textarea id="wf-wurls" rows="2" spellcheck="false" autocomplete="off" placeholder="${nt.urls_set ? 'Saved — type to replace' : `Empty: the default targets${S!.notifySet ? '' : ' (none set yet)'}`}">${typeof nt.urls === 'string' ? esc(nt.urls) : ''}</textarea></label>
+    <div class="wf-buttons">
+      ${nt.urls_set ? '<button type="button" class="btn btn-ghost btn-sm" data-wf-wurls-remove title="Use the default targets instead">Remove its targets</button>' : ''}
+      <button type="button" class="btn btn-ghost btn-sm" data-wf-wurls-test title="Send a test message where this workflow's reports would go (what you typed, else the saved targets)">Send test</button>
+    </div>
 
     <div class="wf-buttons">
       <button class="btn btn-primary btn-sm" data-wf-save>Save</button>
@@ -256,6 +263,10 @@ function readForm() {
   Object.assign(step(e, 'match'), { stage_at: Number(v('wf-stage')) / 100, apply_at: Number(v('wf-apply')) / 100,
                                     margin: Number(v('wf-margin')) / 100, tries: Number(v('wf-tries')) || 6 })
   step(e, 'move').library = v('wf-library')
+  // Targets: sent only when typed (replace) or removed (""); left out, the saved ones stay.
+  const typed = v('wf-wurls').trim(), nt = step(e, 'notify')
+  if (typed) nt.urls = typed
+  else if (nt.urls !== '') delete nt.urls
 }
 
 function startEdit(w: Workflow | null) {
@@ -298,9 +309,17 @@ export function wireWorkflows(el: HTMLElement) {
         draw()
       } else if (s.editing) {
         const e = s.editing
-        if (d.wfFlag || d.wfDay || d.wfPick) readForm()
+        if (d.wfFlag || d.wfDay || d.wfPick || d.wfWurlsRemove !== undefined || d.wfWurlsTest !== undefined) readForm()
         if (d.wfFlag === 'enabled') e.enabled = !e.enabled
         else if (d.wfFlag === 'manual') e.schedule = e.schedule ? null : { time: '01:00', days: [0, 1, 2, 3, 4, 5, 6] }
+        else if (d.wfWurlsRemove !== undefined) { step(e, 'notify').urls = ''; step(e, 'notify').urls_set = false }
+        else if (d.wfWurlsTest !== undefined) {
+          const typed = step(e, 'notify').urls
+          const urls = typeof typed === 'string' && typed ? typed : undefined
+          const r = e.id !== null ? await api.workflows.testWorkflowNotify(e.id, urls) : await api.workflows.testNotify(urls)
+          toast(`Test sent to ${r.sent} target${r.sent !== 1 ? 's' : ''}`, 'success')
+          return
+        }
         else if (d.wfFlag === 'original_year') step(e, 'match').original_year = !step(e, 'match').original_year
         else if (d.wfFlag === 'lyrics' || d.wfFlag === 'move' || d.wfFlag === 'notify') step(e, d.wfFlag).enabled = !step(e, d.wfFlag).enabled
         else if (d.wfDay) {

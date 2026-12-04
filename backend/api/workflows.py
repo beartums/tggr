@@ -92,10 +92,28 @@ def cancel_run(run_id: str):
     return {"cancelling": True}
 
 
+class NotifyTest(BaseModel):
+    urls: Optional[str] = None               # typed but not saved yet; else the saved ones
+
+
 @router.post("/notify/test")
-def test_notify():
-    """Send a test message to every notification target."""
-    n, err = wf.send("tggr: test notification", "Workflow reports will arrive like this.")
+def test_notify(req: NotifyTest = NotifyTest()):
+    """Send a test message to the default targets (or the URLs given)."""
+    from api.config import _load
+    return _test(req.urls if req.urls else _load().notify_urls)
+
+
+@router.post("/{wid}/notify/test")
+def test_workflow_notify(wid: int, req: NotifyTest = NotifyTest()):
+    """Send a test message where this workflow's reports go (or to the URLs given)."""
+    w = wf.get(wid)
+    if not w:
+        raise HTTPException(404, "No such workflow")
+    return _test(req.urls if req.urls else wf.targets(w))
+
+
+def _test(urls: str):
+    n, err = wf.send(urls, "tggr: test notification", "Workflow reports will arrive like this.")
     if err:
         raise HTTPException(400, err)
     return {"sent": n}
