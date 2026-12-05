@@ -127,6 +127,38 @@ def _migrate(conn) -> None:
         conn.execute("ALTER TABLE staged_steps ADD COLUMN after TEXT")
 
 
+# What an open page shows (tracks, staged changes, History, workflows and their
+# runs) bumps one counter, kept by triggers so every write path counts: the
+# page polls it (GET /api/generation) to notice changes made in the background.
+_GEN_TABLES = {
+    "tracks": ("INSERT", "DELETE", "UPDATE"),
+    "staged": ("INSERT", "DELETE", "UPDATE"),
+    "staged_dirs": ("INSERT", "DELETE", "UPDATE"),
+    "change_log": ("INSERT", "DELETE", "UPDATE"),
+    "workflows": ("INSERT", "DELETE", "UPDATE"),
+    "workflow_runs": ("INSERT", "DELETE"),
+}
+
+
+def _generation(conn) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY CHECK (id = 1),"
+                 " n INTEGER NOT NULL)")
+    conn.execute("INSERT OR IGNORE INTO generation (id, n) VALUES (1, 0)")
+    bump = "UPDATE generation SET n = n + 1 WHERE id = 1;"
+    for table, ops in _GEN_TABLES.items():
+        for op in ops:
+            conn.execute(f"CREATE TRIGGER IF NOT EXISTS gen_{table}_{op.lower()} AFTER {op} ON {table}"
+                         f" BEGIN {bump} END")
+    # A run's progress ticks don't count; its finishing (status) does.
+    conn.execute("CREATE TRIGGER IF NOT EXISTS gen_workflow_runs_status AFTER UPDATE OF status ON workflow_runs"
+                 f" WHEN NEW.status IS NOT OLD.status BEGIN {bump} END")
+
+
+def generation(conn) -> int:
+    r = conn.execute("SELECT n FROM generation WHERE id = 1").fetchone()
+    return r[0] if r else 0
+
+
 def _fts(conn) -> None:
     """The search index over search.FTS_FIELDS, kept in step by triggers; rebuilt
     once when that list changes."""
@@ -280,3 +312,4 @@ def init_db() -> None:
         """)
         _migrate(conn)
         _fts(conn)
+        _generation(conn)

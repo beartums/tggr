@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **The Review button can't go stale.** Every track or album list load also
+  refreshes it, and so does coming back to the window: tracks staged by a
+  workflow (yellow) no longer show with the button hidden at an old count.
+  Coming back to the window also reloads the sidebar (artists, albums, folders)
+  when the library changed meanwhile.
+- **Follow background changes** (Settings → Writing → Background changes, off by
+  default): an open page reloads its track and album lists, sidebar and Home
+  when a workflow, a scan or another tab changes the library (polled every
+  30 s, every 5 s while a workflow runs, at once on coming back). Selection,
+  scroll and open editors stay; mid-edit only the counts change and
+  **Library changed — refresh** appears.
+- **Workflow reports in the app.** A run that finishes while tggr is open says
+  so (toast and Messages: "Workflow Ingest: 4 filed, 7 to review, 3 no match")
+  with a **Report** link: every album with its outcome, reasons, release and fit,
+  changes, destination, and **Review N tracks** for each album waiting (Review
+  filtered to that album: write or discard just it). Also from Home (**Last
+  workflow runs**), Settings → Workflows (each run and each workflow's last run)
+  and the email/notification, whose link now opens the report (`#run=<id>`).
+- **Run now, Dry run and on/off from the list**: on Home and in Settings →
+  Workflows; the **Scheduled** toggle saves at once.
+- Notification URLs with an unescaped `@` in the user name or password are
+  refused with a hint (write it `%40`): Apprise took part of the password for
+  the mail server's name, and the email never went out.
+- Hover text on touch: press and hold.
+
 - **Workflows: choose each step.** A workflow is now Scan a folder plus the
   steps you pick, in order: **Only albums that…** (track count, formats,
   required tags, not already in a library), **Match on MusicBrainz**, **Look

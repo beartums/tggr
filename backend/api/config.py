@@ -62,6 +62,9 @@ class AppSettings(BaseModel):
     auto_scan_minutes: int = 0         # 0 = off; else rescan every N minutes
     # Edits are held for review and written by "Write changes" (api/staged.py).
     stage_changes: bool = True
+    # An open page reloads its lists when the library changes in the background
+    # (a workflow, a scan, another tab); off: only the Review count, on focus.
+    follow_changes: bool = False
     # Folders rename templates are relative to (globs allowed). Empty = the
     # TGGR_LIBRARY_ROOTS env var, else the music directories.
     library_roots: list[str] = []

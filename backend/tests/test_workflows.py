@@ -336,3 +336,98 @@ def test_cover_art_for_matched_albums(client, ingest, monkeypatch):
     with db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM tracks WHERE directory = ? AND has_cover = 1",
                             (str(dest),)).fetchone()[0] == 3
+
+
+def _gen(client):
+    return client.get("/api/home/generation").json()
+
+
+@needs_ffmpeg
+def test_generation_follows_scan_staging_and_runs(client, ingest):
+    """An open page polls /api/home/generation: it moves on a scan, a staged
+    change, a write and a run finishing, and says which run finished last."""
+    g0 = _gen(client)
+    assert g0["staged"] == 0 and g0["last_run"] is None and g0["running"] is None
+    w = _workflow(client, ingest)
+    run = _run(w)
+    g1 = _gen(client)
+    assert g1["gen"] > g0["gen"]
+    assert g1["staged"] == 3                                   # the review album's tracks
+    assert g1["last_run"]["id"] == run["id"] and g1["last_run"]["counts"]["review"] == 1
+    assert g1["last_run"]["name"] == "Ingest"
+    # Nothing changed: the same generation.
+    assert _gen(client)["gen"] == g1["gen"]
+    # Discarding staged changes counts.
+    client.post("/api/staged/discard", json={})
+    g2 = _gen(client)
+    assert g2["gen"] > g1["gen"] and g2["staged"] == 0
+    # A scan that adds a track counts.
+    _mp3(ingest["music"] / "Shared" / "New" / "01 n.mp3", title="n", artist="N", album="New", track="1")
+    from core.scanner import scan_library
+    scan_library(music_dirs=[str(ingest["music"])])
+    assert _gen(client)["gen"] > g2["gen"]
+
+
+def test_generation_ignores_run_progress(temp_db):
+    from core import database
+    with db() as conn:
+        conn.execute("INSERT INTO workflow_runs (id, name, trigger, status, started_at) VALUES ('r', 'x', 'manual',"
+                     " 'running', 0)")
+        g = database.generation(conn)
+        conn.execute("UPDATE workflow_runs SET done = 5, phase = 'matching' WHERE id = 'r'")
+        assert database.generation(conn) == g
+        conn.execute("UPDATE workflow_runs SET status = 'done' WHERE id = 'r'")
+        assert database.generation(conn) == g + 1
+
+
+@needs_ffmpeg
+def test_run_report_and_review_ids(client, ingest):
+    """The report (GET /runs/{id}) has every album with its outcome, reasons,
+    release and the track ids Review filters to; the email links to it."""
+    client.patch("/api/config", json={"public_url": "https://tggr.example.com/"})
+    w = _workflow(client, ingest)
+    run = _run(w)
+    r = client.get(f"/api/workflows/runs/{run['id']}").json()
+    by = {a["album"]: a for a in r["albums"]}
+    assert set(by) == {"Good Album", "Long Album", "Unknown Thing"}
+    rev = by["Long Album"]
+    assert rev["outcome"] == "review" and rev["reasons"] and rev["release"]["id"] == B_ID
+    assert rev["changes"] > 0 and len(rev["ids"]) == 3
+    staged = {t["id"] for t in client.get("/api/staged").json()["tracks"]}
+    assert set(rev["ids"]) == staged
+    assert by["Good Album"]["dest"] and by["Good Album"]["quality"] >= 0.98
+    title, body, _ = ingest["sent"][0]
+    assert f"Report: https://tggr.example.com/#run={run['id']}" in body
+    assert "to review: Other — Long Album" in body and "no match: Nobody — Unknown Thing" in body
+    assert client.get("/api/workflows/runs/nope").status_code == 404
+
+
+def test_enabled_toggle(client, tmp_path, monkeypatch):
+    music = tmp_path / "music"
+    (music / "In").mkdir(parents=True)
+    monkeypatch.setattr(settings, "music_dir", music)
+    w = client.post("/api/workflows", json={"name": "x", "schedule": {"time": "01:00", "days": [0, 1, 2, 3, 4, 5, 6]},
+                                            "steps": [{"type": "scan", "folder": str(music / "In")}]}).json()
+    g = _gen(client)["gen"]
+    r = client.put(f"/api/workflows/{w['id']}/enabled", json={"enabled": False})
+    assert r.status_code == 200 and r.json()["enabled"] is False and r.json()["next_run"] is None
+    assert wf.get(w["id"])["steps"] == w["steps"] and wf.get(w["id"])["schedule"] == w["schedule"]
+    assert _gen(client)["gen"] > g
+    # On again: a due time already past doesn't fire, the next one does.
+    with db() as conn:
+        conn.execute("UPDATE workflows SET last_due = NULL WHERE id = ?", (w["id"],))
+    on = client.put(f"/api/workflows/{w['id']}/enabled", json={"enabled": True}).json()
+    assert on["enabled"] is True and on["next_run"]
+    due = wf.last_due(w["schedule"], datetime.datetime.now())
+    assert wf.get(w["id"])["last_due"] == due.timestamp()
+    assert client.put("/api/workflows/999/enabled", json={"enabled": True}).status_code == 404
+
+
+def test_send_rejects_an_unescaped_at_in_the_password():
+    n, err = wf.send("mailtos://me:p@ss@example.com", "t", "b")
+    assert n == 1 and "%40" in err and "p@ss" not in err
+
+
+def test_follow_changes_is_off_by_default(client):
+    assert client.get("/api/config").json()["follow_changes"] is False
+    assert client.patch("/api/config", json={"follow_changes": True}).json()["follow_changes"] is True

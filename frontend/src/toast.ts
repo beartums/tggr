@@ -9,15 +9,21 @@ export function withDiskHint(message: string): string {
 }
 
 // ─── Message log: every toast is kept, so one that vanished can still be read ──
-type Logged = { at: number; level: ToastLevel; message: string }
+/** A toast's link: `href` goes to the page's link handler (setLinkHandler), e.g. '#run=abc'. */
+export type ToastLink = { label: string; href: string }
+type Logged = { at: number; level: ToastLevel; message: string; link?: ToastLink }
 const LOG_KEY = 'tggr.messages'
 const LOG_MAX = 200
 let log: Logged[] = (() => { try { return JSON.parse(localStorage.getItem(LOG_KEY) || '[]') } catch { return [] } })()
 let unseenErrors = 0
 const onLogChange: (() => void)[] = []
 
-function record(level: ToastLevel, message: string) {
-  log.push({ at: Date.now(), level, message })
+let linkHandler: (href: string) => void = () => {}
+/** What a toast's (or a logged message's) link does. */
+export function setLinkHandler(f: (href: string) => void) { linkHandler = f }
+
+function record(level: ToastLevel, message: string, link?: ToastLink) {
+  log.push({ at: Date.now(), level, message, ...(link ? { link } : {}) })
   if (log.length > LOG_MAX) log = log.slice(-LOG_MAX)
   if (level === 'error') unseenErrors++
   try { localStorage.setItem(LOG_KEY, JSON.stringify(log)) } catch { /* storage blocked: kept for this visit */ }
@@ -44,10 +50,14 @@ export function wireMessageLog(btn: HTMLElement) {
   const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
   const render = () => {
     if (!panel) return
-    const rows = [...log].reverse().map(m => `<li class="msglog-${m.level}"><time>${esc(when(m.at))}</time><span>${esc(m.message)}</span></li>`).join('')
+    const rows = [...log].reverse().map(m => `<li class="msglog-${m.level}"><time>${esc(when(m.at))}</time><span>${esc(m.message)}${
+      m.link ? ` <button type="button" class="btn btn-link btn-sm msglog-link" data-href="${esc(m.link.href)}">${esc(m.link.label)}</button>` : ''}</span></li>`).join('')
     panel.innerHTML = `<div class="msglog-h"><b>Messages</b><span>${log.length ? `${log.length}, newest first` : ''}</span>
       ${log.length ? '<button type="button" class="btn btn-ghost btn-sm msglog-clear">Clear</button>' : ''}</div>
       ${rows ? `<ul>${rows}</ul>` : '<p class="msglog-empty">No messages yet.</p>'}`
+    panel.querySelectorAll<HTMLElement>('.msglog-link').forEach(b => b.addEventListener('click', () => {
+      close(); linkHandler(b.dataset.href!)
+    }))
     panel.querySelector('.msglog-clear')?.addEventListener('click', () => {
       log = []; try { localStorage.removeItem(LOG_KEY) } catch { /* storage blocked */ }
       render()
@@ -72,15 +82,24 @@ let muted = false
 export function muteErrorToasts() { muted = true }
 
 /** An error stays until clicked (unless given a duration), so there's time to read it. Any toast closes on a click. */
-export function toast(message: string, level: ToastLevel = 'info', duration?: number): void {
+export function toast(message: string, level: ToastLevel = 'info', duration?: number, link?: ToastLink): void {
   if (muted && level === 'error') return
   message = withDiskHint(message)
-  record(level, message)
+  record(level, message, link)
   const container = getContainer()
   const el = document.createElement('div')
   el.className = `toast toast-${level}`
   el.textContent = message
   el.title = 'Click to close'
+  if (link) {
+    const a = document.createElement('button')
+    a.type = 'button'
+    a.className = 'toast-link'
+    a.textContent = link.label
+    a.title = link.label
+    a.addEventListener('click', (e) => { e.stopPropagation(); dismiss(el); linkHandler(link.href) })
+    el.append(' ', a)
+  }
   el.addEventListener('click', () => dismiss(el), { once: true })
   container.appendChild(el)
   // Errors that stay can pile up (a lost connection fails every call): keep the newest few.

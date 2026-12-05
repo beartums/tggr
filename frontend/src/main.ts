@@ -11,7 +11,8 @@ import {
 } from './quality'
 import { APP_HTML } from './template'
 import { ValueChips } from './chips'
-import { muteErrorToasts, wireMessageLog } from './toast'
+import { muteErrorToasts, wireMessageLog, setLinkHandler } from './toast'
+import { initHoldTips } from './holdtip'
 import { openCleanup } from './cleanup'
 import { overlayStaged, editToast, undoToast, missingText, openReview, openHistory, shortPath, errText } from './staged'
 import { undoChange, waitForRunningUndo } from './undo'
@@ -32,10 +33,10 @@ import { openLyricsSearch } from './lyricssearch'
 import { openFindReplace } from './findreplace'
 import { shapeSettings, setPill, snapshotSettings, changedSections, sectionName } from './settingslayout'
 import { collectSourceSettings, loadSourceSettings, renderSourceChips, wireSourceSettings } from './sources'
-import { renderHome } from './home'
+import { renderHome, HomeActions } from './home'
 import { openGroupMembership, renderGroups, wireGroups, readGroups } from './groups'
 import { renderBackground, renderAbout, wireBackground } from './background'
-import { renderWorkflows, stopWorkflows, wireWorkflows } from './workflows'
+import { renderWorkflows, stopWorkflows, wireWorkflows, openRunReport, refreshRunReport, refreshWorkflowsPane, runSummary, setWorkflowHooks } from './workflows'
 import { renderLogs, stopLogs, wireLogs } from './logs'
 import { wirePathDiff } from './pathdiff'
 import { initFilterBar, filterParams, filtersActive, refreshFormats, refreshGroups, filtersKey, setFiltersFromKey, setRetryDays } from './filterbar'
@@ -798,10 +799,11 @@ function albumSortValue(r: AlbumRow, k: AlbumSortKey): string | number {
   }
 }
 
-async function renderAlbumList() {
-  albumListEl.innerHTML = '<div class="album-empty">Loading albums…</div>'
+async function renderAlbumList(quiet = false) {
+  if (!quiet) albumListEl.innerHTML = '<div class="album-empty">Loading albums…</div>'
   let fetched: AlbumRow[]
   try { fetched = await api.library.albumList(viewParams()) } catch (e) { albumListEl.innerHTML = `<div class="album-empty">${esc(String(e))}</div>`; return }
+  void refreshReviewButton()
   albumPageFor('list' + JSON.stringify(viewParams()), fetched.length)
   if (!fetched.length) { albumListEl.innerHTML = '<div class="album-empty">No albums found.</div>'; return }
   keepListedPicks(fetched)
@@ -2598,6 +2600,7 @@ async function loadTracks() {
     if (!state.unreadable.total && emptiedInPlace(result.total)) { trackLoading.hidden = true; leaveEmptiedView(); return }
     state.tracks = result.tracks.map(overlayStaged)
     state.total  = result.total
+    void refreshReviewButton()        // no track shows as staged without the Review button
     renderTracks()
     renderPagination()
     if (state.viewMode === 'albums' && albumStyle === 'list') renderAlbumList()   // same filters as the tracks
@@ -3419,6 +3422,7 @@ async function refreshAfterFolders() {
 
 async function refreshUndoButton() {
   refreshReviewButton()
+  syncGeneration()
   try {
     const st = await api.staged.count()
     if (st.last_step) {
@@ -3976,6 +3980,7 @@ undoBtn.addEventListener('click', undoLast)
 reviewBtn.addEventListener('click', () => openReview(refreshAfterWrite))
 document.getElementById('history-btn')!.addEventListener('click', () => openHistory(refreshAfterWrite))
 wireMessageLog(document.getElementById('msglog-btn')!)
+initHoldTips()
 
 // Filter selects
 initFilterBar(() => { state.offset = 0; loadTracks(); recordView() })
@@ -4219,6 +4224,14 @@ const scanExcludeInput  = document.getElementById('setting-scan-exclude') as HTM
 const autoScanInput     = document.getElementById('setting-auto-scan') as HTMLInputElement
 const renameOnSaveInput = document.getElementById('setting-rename-on-save') as HTMLInputElement
 const stageChangesInput = document.getElementById('setting-stage-changes') as HTMLInputElement
+const followChangesBtn  = document.getElementById('setting-follow-changes') as HTMLButtonElement
+function showFollowChanges(on: boolean) {
+  followChangesBtn.setAttribute('aria-pressed', String(on))
+  followChangesBtn.title = on
+    ? 'On: the open page reloads its lists when a workflow, a scan or another tab changes the library. Click to turn off'
+    : 'Off: lists reload when you act or reload the page; the Review count still updates when you come back to the window. Click to turn on'
+}
+followChangesBtn.addEventListener('click', () => showFollowChanges(followChangesBtn.getAttribute('aria-pressed') !== 'true'))
 const coverTargetInput  = document.getElementById('setting-cover-target') as HTMLSelectElement
 const namingPreviewEl    = document.getElementById('naming-preview')!
 const integInputs = {
@@ -4545,6 +4558,7 @@ async function openSettings() {
     autoScanInput.value       = String(s.auto_scan_minutes ?? 0)
     renameOnSaveInput.checked = s.rename_on_save
     stageChangesInput.checked = s.stage_changes ?? true
+    showFollowChanges(!!s.follow_changes)
     coverTargetInput.value    = s.cover_target ?? 'folder'
     renderNaming(s.naming_chars ? { smart_colon: s.naming_colon === 'smart', chars: s.naming_chars, other: s.naming_other ?? '' }
       : namingFromLidarr(s.naming_replace_illegal ?? true, s.naming_colon ?? 'smart'))
@@ -4842,6 +4856,7 @@ function collectSettings(): Partial<AppSettings> {
     history_max_days:  Math.min(3650, Math.max(0, Math.round(Number(historyMaxDaysInput.value) || 0))),
     rename_on_save:    renameOnSaveInput.checked,
     stage_changes:     stageChangesInput.checked,
+    follow_changes:    followChangesBtn.getAttribute('aria-pressed') === 'true',
     cover_target:      coverTargetInput.value as AppSettings['cover_target'],
     ...(() => { const n = namingChoice(); return { naming_colon: n.smart_colon ? 'smart' : 'chars', naming_chars: n.chars, naming_other: n.other } as Partial<AppSettings> })(),
     ...Object.fromEntries(Object.entries(integInputs).map(([k, el]) => [k, el.value.trim()])),
@@ -4910,6 +4925,8 @@ document.getElementById('settings-save')!.addEventListener('click', async () => 
     renameOnSave = saved.rename_on_save
     renameTemplate = saved.rename_template
     stageChanges = saved.stage_changes ?? true
+    followOn = !!saved.follow_changes
+    if (!followOn) libChangedBtn.hidden = true
     applyRetryDays(saved.lyrics_retry_days)
     setQualityOff(saved.quality_off)
     renderTracks()
@@ -5073,22 +5090,33 @@ function showHome(record = true) {
     const prev = history.state as View | null
     if (location.hash !== '#home') history.pushState({ ...currentView(), depth: (prev?.depth ?? 0) + 1 }, '', '#home')
   }
-  renderHome(homePaneEl, {
-    allTracks: () => { goHome() },
-    albums: async () => { await restoreView({ ...HOME_VIEW, view: 'albums' }); recordView() },
-    library: async (path) => { await restoreView({ ...HOME_VIEW, mode: 'files', dir: path }); recordView() },
-    album: async (dir) => { await restoreView({ ...HOME_VIEW, mode: 'files', dir }); recordView() },
-    quality: async (key) => { await restoreView({ ...HOME_VIEW, mode: 'quality', issue: key || null }); recordView() },
-    review: () => reviewBtn.click(),
-    history: () => openHistory(refreshAfterWrite),
-    scanAll: () => scanBtn.click(),
-    settings: async (section) => {
-      await openSettings()
-      if (section === 'background' || section === 'about' || section === 'workflows' || section === 'logs') showSettingsTab(section)
-      else { showSettingsTab('settings'); if (section) showSettingsSection(section) }
-    },
-    about: async () => { await openSettings(); showSettingsTab('about') },
-  })
+  renderHome(homePaneEl, homeActions)
+}
+
+/** Home again with fresh numbers, where it is (no Loading…, scroll kept). */
+async function redrawHome() {
+  if (!onHome) return
+  const top = homePaneEl.scrollTop
+  await renderHome(homePaneEl, homeActions, true)
+  homePaneEl.scrollTop = top
+}
+
+const homeActions: HomeActions = {
+  allTracks: () => { goHome() },
+  albums: async () => { await restoreView({ ...HOME_VIEW, view: 'albums' }); recordView() },
+  library: async (path) => { await restoreView({ ...HOME_VIEW, mode: 'files', dir: path }); recordView() },
+  album: async (dir) => { await restoreView({ ...HOME_VIEW, mode: 'files', dir }); recordView() },
+  quality: async (key) => { await restoreView({ ...HOME_VIEW, mode: 'quality', issue: key || null }); recordView() },
+  review: () => reviewBtn.click(),
+  history: () => openHistory(refreshAfterWrite),
+  scanAll: () => scanBtn.click(),
+  settings: async (section) => {
+    await openSettings()
+    if (section === 'background' || section === 'about' || section === 'workflows' || section === 'logs') showSettingsTab(section)
+    else { showSettingsTab('settings'); if (section) showSettingsSection(section) }
+  },
+  about: async () => { await openSettings(); showSettingsTab('about') },
+  changed: () => { void redrawHome() },
 }
 
 function leaveHome() {
@@ -5234,6 +5262,158 @@ window.addEventListener('popstate', () => {
   if (v) restoreView(v)
 })
 
+// ─── Following background changes ────────────────────────────────────────────
+// A workflow run, a scan, another tab: the page polls the library's generation
+// (every 30 s, every 5 s while a workflow runs, and at once when the window
+// comes back) and reloads what it shows, keeping selection, scroll and open
+// editors. Mid-edit, only the counts change and a "Library changed" button
+// offers the reload. A workflow run that finishes says so (toast + Messages).
+
+const libChangedBtn = document.getElementById('lib-changed-btn') as HTMLButtonElement
+const PULSE_IDLE = 30_000, PULSE_RUNNING = 5_000
+let genSeen: number | null = null
+let sidebarGen: number | null = null            // the generation the sidebar (artists, albums, tree) was loaded at
+let runSeen: string | null | undefined           // the newest finished run when the page started following
+let libStale = false
+let pulsing = false
+let pulseTimer: ReturnType<typeof setTimeout> | null = null
+let pulseRunning = false
+
+/** Mid-edit or in a dialog: reloading the lists now would get in the way. */
+function userBusy(): boolean {
+  return editorDirty() || gridActive() || !!document.querySelector('.fix-confirm-overlay, .modal-overlay, .spectro-lightbox-overlay')
+}
+
+/** Our own change just landed (and the page reloaded what it changed): that generation is seen. */
+function syncGeneration() {
+  if (genSeen === null) return
+  api.generation().then(g => { if (!libStale) genSeen = g.gen; sidebarGen = g.gen }).catch(() => {})
+}
+
+/** Settings → Background changes: reload the lists by themselves (off by default). */
+let followOn = false
+
+function schedulePulse(ms = pulseRunning ? PULSE_RUNNING : PULSE_IDLE) {
+  if (pulseTimer) clearTimeout(pulseTimer)
+  pulseTimer = setTimeout(() => { void pulse() }, ms)
+}
+
+/** focused: the window just came back (the Review count is refreshed then, whatever the setting). */
+async function pulse(force = false, focused = false) {
+  if (pulsing || loginOverlay || (document.hidden && !force)) { schedulePulse(); return }
+  pulsing = true
+  try {
+    if (focused) void refreshReviewButton()
+    const g = await api.generation()
+    pulseRunning = !!g.running
+    if (genSeen === null) { genSeen = sidebarGen = g.gen; runSeen = g.last_run?.id ?? null; return }
+    // Back at the window: the sidebar's artists, albums and folders, if anything changed (whatever the setting).
+    if (focused && !followOn && g.gen !== sidebarGen) { sidebarGen = g.gen; await refreshSidebar() }
+    if (g.last_run && g.last_run.id !== runSeen) {
+      runSeen = g.last_run.id
+      const r = g.last_run
+      toast(runSummary(r), r.status === 'error' || r.status === 'interrupted' ? 'error' : 'success', 15_000,
+            { label: 'Report', href: `#run=${r.id}` })
+      if (!followOn) void refreshReviewButton()
+    }
+    if (g.gen !== genSeen) { genSeen = g.gen; libStale = true }
+    if (!followOn) { libStale = false; return }
+    if (libStale || force) {
+      if (onHome) { libStale = false; await redrawHome(); await refreshUndoButton(); refreshRunReport() }
+      else if (userBusy()) { libChangedBtn.hidden = false; refreshRunReport() }
+      else await followChanges()
+      await refreshWorkflowsPane()
+    }
+  } catch { /* offline or signed out: the next pulse tries again */ }
+  finally { pulsing = false; schedulePulse() }
+}
+
+/** The sidebar (artists and albums, the Files tree, Quality counts) again, scroll kept. */
+async function refreshSidebar() {
+  const scrolled = [sidebarEl, artistListEl, dirTreeEl, qualityListEl, groupListEl].map(el => [el, el.scrollTop] as const)
+  state.qualityIssues = null
+  await loadLibrary()                 // artists/albums: the Tags panel and the album tiles
+  if (state.sidebarMode === 'files') await loadTree()
+  else if (state.rootNode) treeStale = true
+  if (state.sidebarMode === 'quality') await renderQualityPanel()
+  if (state.viewMode === 'albums' && albumStyle === 'tiles' && !onHome) renderAlbumGrid()
+  for (const [el, top] of scrolled) el.scrollTop = top
+}
+
+/** Reload what the page shows, in place: lists, counts, the editor (not when edited). */
+async function followChanges() {
+  libStale = false
+  libChangedBtn.hidden = true
+  if (genSeen !== null) sidebarGen = genSeen
+  if (onHome) { await redrawHome(); await refreshUndoButton(); return }
+  const scrolled = [tableWrapEl, albumListEl, albumGridEl, sidebarEl, artistListEl, dirTreeEl, qualityListEl, groupListEl]
+    .map(el => [el, el.scrollTop, el.scrollLeft] as const)
+  state.qualityIssues = null
+  if (state.sidebarMode === 'tags' || (state.viewMode === 'albums' && albumStyle === 'tiles')) await loadLibrary()
+  if (state.sidebarMode === 'files') await loadTree()
+  else if (state.rootNode) treeStale = true
+  if (state.sidebarMode === 'quality') await renderQualityPanel()
+  await reloadTracksInPlace()
+  if (state.viewMode === 'albums') {
+    if (albumStyle === 'list') await renderAlbumList(true)
+    else renderAlbumGrid()
+  }
+  renderEditor()
+  for (const [el, top, left] of scrolled) { el.scrollTop = top; el.scrollLeft = left }
+  await refreshUndoButton()
+  refreshRunReport()
+}
+
+/** The current page of tracks again, drawn over the old rows (no Loading…, scroll kept). */
+async function reloadTracksInPlace() {
+  if (state.sidebarMode === 'quality' && !state.query && (!state.selectedIssue || state.selectedIssue === 'missing_files')) {
+    if (state.selectedIssue) await loadTracks()
+    return
+  }
+  try {
+    const res = await api.library.tracks({ ...viewParams(), limit: state.pageSize, offset: state.offset })
+    if (!res.tracks.length && state.offset > 0 && res.total > 0) { await loadTracks(); return }   // the view shrank
+    if (state.sidebarMode === 'files' && state.selectedDirectory && !state.query && !filtersActive()) {
+      try { state.unreadable = await api.library.unreadable(state.selectedDirectory) } catch { /* keep what was shown */ }
+    }
+    state.tracks = res.tracks.map(overlayStaged)
+    state.total = res.total
+    void refreshReviewButton()
+    renderTracks()
+    renderPagination()
+  } catch { /* the next pulse tries again */ }
+}
+
+libChangedBtn.addEventListener('click', () => { void followChanges() })
+let focusTimer: ReturnType<typeof setTimeout> | null = null
+const onBack = () => {          // focus and visibilitychange come together: once
+  if (focusTimer) clearTimeout(focusTimer)
+  focusTimer = setTimeout(() => { focusTimer = null; void pulse(false, true) }, 100)
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) onBack() })
+window.addEventListener('focus', onBack)
+
+/** A report link (a toast, Messages, the email's #run=<id>). */
+setLinkHandler((href) => {
+  const m = /^#run=([\w-]+)$/.exec(href)
+  if (m) void openRunReport(m[1])
+})
+
+setWorkflowHooks({
+  review: (ids, label) => {
+    void openReview(async () => {
+      if (onHome) { await redrawHome(); await refreshUndoButton() } else await refreshAfterWrite()
+      refreshRunReport()
+    }, { ids, label })
+  },
+  open: async (dir) => {
+    if (!leaveSettings()) return
+    await restoreView({ ...HOME_VIEW, mode: 'files', dir }); recordView()
+  },
+  history: () => { void openHistory(refreshAfterWrite) },
+  started: () => { pulseRunning = true; schedulePulse(PULSE_RUNNING); if (onHome) void redrawHome() },
+})
+
 async function init() {
   renderColHeaders()
   renderViewMode()
@@ -5265,6 +5445,7 @@ async function startApp() {
     renameOnSave = s.rename_on_save
     renameTemplate = s.rename_template
     stageChanges = s.stage_changes ?? true
+    followOn = !!s.follow_changes
     applyRetryDays(s.lyrics_retry_days)
     setQualityOff(s.quality_off)
     if (state.tracks.length) renderTracks()   // the dots skip checks turned off
@@ -5279,10 +5460,14 @@ async function startApp() {
   await refreshUndoButton()
   await settingsLoaded.then(s => { if (s.browse_paths) state.browsePaths = s.browse_paths }).catch(() => {})
   await loadLibrary()
-  const v = parseHash()
+  // A run's report (the link in its email): Home, with the report open on it.
+  const report = /^#run=([\w-]+)$/.exec(location.hash)?.[1]
+  const v = report ? null : parseHash()
   if (v) await restoreView(v)
   else showHome(false)                 // a visit without an address starts on the landing page
   history.replaceState(currentView(), '', viewHash(currentView()))
+  if (report) void openRunReport(report)
+  void pulse(true)                     // start following background changes
 }
 
 init()

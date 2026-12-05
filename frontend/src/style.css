@@ -2121,3 +2121,33 @@ button.scan-status[hidden] { display: none; }
 .log-debug { opacity: .7; }
 #log-dl { text-decoration: none; }
 .settings-pane .log-bar #log-q { width: auto; flex: 1; min-width: 160px; }
+
+/* ─── Following background changes, workflow reports ─────────────────────────── */
+.lib-changed { border: 1px dashed var(--accent); color: var(--accent); }
+.toast-link { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; font-weight: 600; margin-left: 4px; }
+.msglog-link { padding: 0 4px; }
+.hold-tip { position: fixed; z-index: 2000; max-width: min(320px, calc(100vw - 16px)); background: var(--surface2); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px; font-size: 13px; box-shadow: 0 4px 20px rgba(0,0,0,.4); pointer-events: none; }
+.wf-onoff { margin-right: 6px; vertical-align: middle; }
+.wf-onoff:disabled { cursor: default; text-decoration: none; opacity: .7; }
+.home-wf { padding: 6px 6px 8px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.home-wf:last-of-type { border-bottom: 0; }
+.home-wf-top { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.home-wf-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-wf-top .ma-dim { margin-left: auto; font-size: 12px; white-space: nowrap; }
+.home-wf-last { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.home-wf-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.wf-report .fix-confirm-body { max-height: 70vh; overflow-y: auto; }
+.wf-rep-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.wf-rep-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.wf-rep-notes { margin-bottom: 8px; }
+.wf-rep-album { display: flex; gap: 8px; align-items: flex-start; border-bottom: 1px solid var(--border); }
+.wf-rep-album:last-child { border-bottom: 0; }
+.wf-rep-album .wf-album { flex: 1; min-width: 0; border-bottom: 0; overflow-wrap: anywhere; }
+.wf-rep-btns { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; align-items: flex-end; }
+.rv-filter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .wf-rep-album { flex-direction: column; gap: 0; }
+  .wf-rep-btns { flex-direction: row; padding: 0 0 6px; }
+  .wf-runs th:nth-child(5), .wf-runs td:nth-child(5) { display: none; }
+}
