@@ -456,7 +456,15 @@ export interface MergeAlbumsRequest {
 }
 
 /** A workflow (core/workflows.py): an ingest, run on a schedule or by hand. */
-export interface WfStep { type: 'scan' | 'match' | 'lyrics' | 'move' | 'notify'; [k: string]: unknown }
+export interface WfStep { type: string; [k: string]: unknown }
+/** One field of a workflow action (core/workflows.py ACTIONS): the editor draws it by kind. */
+export interface WfField {
+  key: string; label: string; default: unknown; hint?: string; tip?: string; unit?: string; min?: number; max?: number
+  kind: 'folder' | 'library' | 'int' | 'percent' | 'bool' | 'choice' | 'multi' | 'tagset' | 'urls'
+  choices?: unknown[]
+}
+/** An action a workflow step can be. phase: 0 source, 1 tag changes, 2 move, 3 after writing, 4 report. */
+export interface WfAction { type: string; label: string; desc: string; phase: number; max: number | null; group?: string; fields: WfField[] }
 export interface WfSchedule { time: string; days: number[] }   // days: 0 = Monday
 export interface Workflow {
   id: number; name: string; enabled: boolean; schedule: WfSchedule | null; steps: WfStep[]
@@ -465,8 +473,9 @@ export interface Workflow {
 }
 export interface WfAlbum {
   directory: string; album: string; artist: string | null; tracks: number
-  outcome: 'filed' | 'tagged' | 'review' | 'no_match' | 'held' | 'error' | 'waiting'
+  outcome: 'filed' | 'tagged' | 'unchanged' | 'review' | 'skipped' | 'no_match' | 'held' | 'error' | 'waiting'
   quality?: number; reasons?: string[]; error?: string; dest?: string | null; lyrics?: number; changes?: number
+  replaygain?: boolean; cover?: string
   release?: { id: string; album: string; artist: string; date: string | null; country: string | null; tracks: number; by_disc_id: boolean }
 }
 export interface WfRun {
@@ -759,7 +768,7 @@ export const api = {
   },
 
   workflows: {
-    list: () => request<{ workflows: Workflow[]; running: string | null; defaults: WfStep[]; server_time: string; server_tz: string }>('GET', '/api/workflows'),
+    list: () => request<{ workflows: Workflow[]; running: string | null; defaults: WfStep[]; actions: WfAction[]; server_time: string; server_tz: string }>('GET', '/api/workflows'),
     save: (id: number | null, w: { name: string; enabled: boolean; schedule: WfSchedule | null; steps: WfStep[] }) =>
       request<Workflow>(id === null ? 'POST' : 'PUT', id === null ? '/api/workflows' : `/api/workflows/${id}`, w),
     remove: (id: number) => request<{ deleted: number }>('DELETE', `/api/workflows/${id}`),

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Workflows: choose each step.** A workflow is now Scan a folder plus the
+  steps you pick, in order: **Only albums that…** (track count, formats,
+  required tags, not already in a library), **Match on MusicBrainz**, **Look
+  up lyrics**, **ReplayGain**, **Set tags** (fixed values, optionally only where
+  empty), **Move into a library** or **Move to a folder** (names kept), **Cover
+  art** (Cover Art Archive, as folder cover and/or embedded), **Remove emptied
+  folders** and **Send a report**. Steps work on the albums still going; tag
+  changes and the move are still written together as one History entry.
+  Existing workflows keep the steps they had switched on. New outcomes:
+  *skipped* and *unchanged*.
+- **Browse for folders** in workflows: every folder field has a picker that
+  walks the music folders.
 - **First scanned** date per track: set when a scan first finds a file and kept
   through rescans and tggr's own moves. Tracks from before this get their file's
   creation date (read from the share in the background after upgrading), else

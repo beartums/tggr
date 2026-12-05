@@ -2,27 +2,27 @@
 Workflows (Settings → Workflows): a saved list of steps, run on a schedule
 (days + a time) or by hand, with a report of what happened to each album.
 
-v1 has one shape, an ingest: its steps are always these, in this order, each
-with its own settings (stored as a list so later versions can reorder them):
+A workflow starts with a source (Scan a folder: each album folder, Disc/CD
+subfolders joined, is one album) and then any of the actions in ACTIONS, each
+with its own settings, in the order given. Steps work on the albums still
+going: Match and Only albums that… can take an album out (to Review, or left
+as it was), and the rest carry on.
 
-  scan    scan a folder; each album folder (Disc/CD subfolders joined) is one
-          album. Folders changed in the last settle_minutes are left for the
-          next run (still copying), and folders a run already handled are
-          skipped until their files change.
-  match   MusicBrainz, like Match albums: the album's candidates scored track
-          by track. Its tags are staged at stage_at or better; at apply_at or
-          better -- with every track paired, the same track count, and no
-          close runner-up from a different album -- the album goes on through
-          the steps below and is written. Staged-only albums wait in Review.
-  lyrics  LRCLIB for the matched tracks (after the tags, so the lookup asks
-          with the right artist and title).
-  move    to a library, where its layout puts each file.
-  notify  a report through Apprise: the workflow's own targets, else the
-          default targets (Settings → Workflows → Notifications).
+Actions run in phases, and a workflow's steps keep that order:
 
-Everything for the albums that go through is staged first and written in one
-go at the end, so the whole run is one History entry (one undo). A dry run
-does the lookups and reports what would happen, changing nothing.
+  source  scan
+  stage   filter, match, lyrics, replaygain, set_tags: changes are STAGED
+  move    move / move_folder: planned from the tags as they'll be, staged too;
+          then everything is written in one go, so the run is one History
+          entry (one undo)
+  after   covers, cleanup: on the albums as written (not in the run's undo:
+          a replaced cover and removed folders go to the trash)
+  report  notify: through Apprise, the workflow's own targets, else the
+          default ones (Settings → Workflows → Notifications)
+
+A dry run does the lookups and reports what would happen, changing nothing.
+Workflows saved before steps were choosable (every type, each with
+`enabled`) are read as the steps that were on.
 """
 from __future__ import annotations
 
@@ -41,13 +41,111 @@ from core.database import db
 
 logger = logging.getLogger("tggr.workflows")
 
-STEP_TYPES = ("scan", "match", "lyrics", "move", "notify")
+SOURCE, STAGE, MOVE, AFTER, REPORT = 0, 1, 2, 3, 4
+PHASE_NAMES = {SOURCE: "the source", STAGE: "the steps that change tags", MOVE: "the move",
+               AFTER: "the steps after writing", REPORT: "the report"}
+FORMATS = ["flac", "mp3", "m4a", "ogg", "opus", "wav", "aiff", "wma"]
+REQUIRED_TAGS = ["artist", "album", "title", "track_number"]
+SET_FIELDS = ["genre", "comment", "label", "album_artist", "artist", "composer", "year", "compilation"]
+
+
+def _f(key, kind, label, default, **kw) -> dict:
+    return {"key": key, "kind": kind, "label": label, "default": default, **kw}
+
+
+# Every action a step can be. `fields` drive both validation (check) and the
+# editor (frontend/src/workflows.ts draws each kind). `group`: at most `max`
+# steps of the same group per workflow.
+ACTIONS: dict[str, dict] = {
+    "scan": {
+        "label": "Scan a folder", "phase": SOURCE, "max": 1,
+        "desc": "Each album folder in it is one album (Disc/CD subfolders joined). Folders a run already "
+                "handled are skipped until their files change.",
+        "fields": [_f("folder", "folder", "Folder", ""),
+                   _f("settle_minutes", "int", "Leave folders changed in the last", 15, min=0, max=1440,
+                      unit="minutes", hint="still copying: the next run looks again")]},
+    "filter": {
+        "label": "Only albums that…", "phase": STAGE, "max": None,
+        "desc": "Albums that don't qualify are left as they are (and skipped next time until they change).",
+        "fields": [_f("min_tracks", "int", "Have at least", 0, min=0, max=200, unit="tracks", hint="0: any"),
+                   _f("formats", "multi", "Are all", [], choices=[[x, x.upper(), f"Every file is {x.upper()}"]
+                                                                  for x in FORMATS], hint="none pressed: any format"),
+                   _f("require_tags", "multi", "Have", [], choices=[
+                       ["artist", "Artist", "Every track has an artist"], ["album", "Album", "Every track has an album"],
+                       ["title", "Title", "Every track has a title"],
+                       ["track_number", "Track #", "Every track has a track number"]], hint="on every track"),
+                   _f("skip_in_library", "bool", "Aren't in a library already", False,
+                      tip="Same MusicBrainz release, else the same album and artist, found in a library outside "
+                          "the scanned folder")]},
+    "match": {
+        "label": "Match on MusicBrainz", "phase": STAGE, "max": 1,
+        "desc": "Each album's candidates scored track by track, like Match albums. Close matches carry on; "
+                "weaker ones are staged for Review and stop here.",
+        "fields": [_f("stage_at", "percent", "Stage at", 0.95, min=0.5, max=1,
+                      hint="tags staged for Review; below this the album is left alone"),
+                   _f("apply_at", "percent", "Carry on at", 0.98, min=0.5, max=1,
+                      hint="and every track paired, the same track count, no close runner-up"),
+                   _f("margin", "percent", "Runner-up margin", 0.02, min=0, max=0.5,
+                      hint="a different album this close behind sends it to Review"),
+                   _f("tries", "int", "Releases scored per album", 6, min=1, max=20, hint="about a second each"),
+                   _f("original_year", "bool", "Original year", True,
+                      tip="The album's first release year, not this edition's")]},
+    "lyrics": {
+        "label": "Look up lyrics", "phase": STAGE, "max": 1,
+        "desc": "LRCLIB, for tracks without synced lyrics.",
+        "fields": [_f("prefer", "choice", "Prefer", "synced", choices=[
+            ["synced", "Synced", "Timed lyrics when there are any"],
+            ["plain", "Plain", "Plain text even when timed exist"]])]},
+    "replaygain": {
+        "label": "ReplayGain", "phase": STAGE, "max": 1,
+        "desc": "Measure loudness with rsgain and stage the ReplayGain tags (slow: it reads every file).",
+        "fields": [_f("album_gain", "bool", "Album gain too", True,
+                      tip="Album and track gain; off: track gain only")]},
+    "set_tags": {
+        "label": "Set tags", "phase": STAGE, "max": None,
+        "desc": "Fixed values on every track of the album.",
+        "fields": [_f("tags", "tagset", "Set", [], choices=SET_FIELDS),
+                   _f("only_empty", "bool", "Only where empty", True,
+                      tip="Leave a value that's already there; off: replace it")]},
+    "move": {
+        "label": "Move into a library", "phase": MOVE, "max": 1, "group": "move",
+        "desc": "Where the library's layout puts each file. An album whose files would land on others is "
+                "written where it is instead.",
+        "fields": [_f("library", "library", "Library", "")]},
+    "move_folder": {
+        "label": "Move to a folder", "phase": MOVE, "max": 1, "group": "move",
+        "desc": "The album folder as it is, names kept, into another folder (e.g. a 'done' folder).",
+        "fields": [_f("folder", "folder", "Into", "")]},
+    "covers": {
+        "label": "Cover art", "phase": AFTER, "max": 1,
+        "desc": "The Cover Art Archive's front cover for albums matched on MusicBrainz.",
+        "fields": [_f("where", "choice", "Save it", "folder", choices=[
+                       ["folder", "As the folder cover", "cover.jpg in the album folder"],
+                       ["embed", "In the files", "Embedded in each track"],
+                       ["both", "Both", "Folder cover and embedded"]]),
+                   _f("only_missing", "bool", "Only where missing", True,
+                      tip="Keep covers already there; off: replace them (the old folder cover goes to the trash)")]},
+    "cleanup": {
+        "label": "Remove emptied folders", "phase": AFTER, "max": 1,
+        "desc": "Folders in the scanned folder with no audio left (what moving albums out leaves behind), "
+                "with any leftover files, go to the trash.",
+        "fields": []},
+    "notify": {
+        "label": "Send a report", "phase": REPORT, "max": 1,
+        "desc": "To this workflow's targets, else the default ones.",
+        "fields": [_f("when", "choice", "When", "always", choices=[
+                       ["always", "Every run", "Even when there was nothing new"],
+                       ["changes", "Something changed", "Something written, staged or failed"],
+                       ["problems", "Only problems", "Something to review, unmatched, held or failed"]]),
+                   _f("urls", "urls", "This workflow's targets", "")]},   # sealed, never sent out
+}
+STEP_TYPES = tuple(ACTIONS)
 DEFAULT_STEPS = [
     {"type": "scan", "folder": "", "settle_minutes": 15},
     {"type": "match", "stage_at": 0.95, "apply_at": 0.98, "margin": 0.02, "tries": 6, "original_year": True},
-    {"type": "lyrics", "enabled": True, "prefer": "synced"},
-    {"type": "move", "enabled": True, "library": ""},
-    {"type": "notify", "enabled": True, "when": "always", "urls": ""},   # urls: sealed, never sent out
+    {"type": "lyrics", "prefer": "synced"},
+    {"type": "move", "library": ""},
+    {"type": "notify", "when": "always", "urls": ""},
 ]
 GRACE = 3 * 3600          # a scheduled run missed (tggr down) still runs this long after
 TICK = 30                 # scheduler wake-up, seconds
@@ -56,8 +154,8 @@ KEEP = ("genre", "composer")   # filled only where empty, as Match albums does
 DISC_DIR = re.compile(r"^(cd|disc|disk)\s*\d+$", re.I)
 
 # Outcomes per album, best to worst.
-FILED, TAGGED, REVIEW, NO_MATCH, HELD, ERROR, WAITING = (
-    "filed", "tagged", "review", "no_match", "held", "error", "waiting")
+FILED, TAGGED, UNCHANGED, REVIEW, SKIPPED, NO_MATCH, HELD, ERROR, WAITING = (
+    "filed", "tagged", "unchanged", "review", "skipped", "no_match", "held", "error", "waiting")
 
 _RUN: dict = {"id": None, "cancel": False}
 _TASKS: set = set()       # keep running tasks referenced
@@ -69,12 +167,60 @@ class WorkflowError(ValueError):
 
 # ─── Definitions ────────────────────────────────────────────────────────────
 
-def _step(steps: list[dict], kind: str) -> dict:
-    return next(s for s in steps if s["type"] == kind)
+def catalog() -> list[dict]:
+    """ACTIONS for the editor, in order."""
+    return [{"type": t, **{k: v for k, v in a.items()}} for t, a in ACTIONS.items()]
+
+
+def upgrade(steps: list[dict]) -> list[dict]:
+    """A workflow saved before steps were choosable: keep the steps that were on."""
+    if not any("enabled" in s for s in steps):
+        return steps
+    return [{k: v for k, v in s.items() if k != "enabled"} for s in steps if s.get("enabled", True)]
+
+
+def _value(field: dict, v, label: str):
+    kind, d = field["kind"], field["default"]
+    if v is None:
+        return d
+    try:
+        if kind == "int":
+            return max(field["min"], min(field["max"], int(v)))
+        if kind == "percent":
+            x = round(float(v), 3)
+            if not field["min"] <= x <= field["max"]:
+                raise WorkflowError(f"{label} → {field['label']}: {round(field['min'] * 100)}% to "
+                                    f"{round(field['max'] * 100)}%")
+            return x
+    except (TypeError, ValueError):
+        raise WorkflowError(f"{label} → {field['label']}: a number")
+    if kind == "bool":
+        return bool(v)
+    if kind == "choice":
+        if v not in [c[0] for c in field["choices"]]:
+            raise WorkflowError(f"{label} → {field['label']}: one of {', '.join(c[1] for c in field['choices'])}")
+        return v
+    if kind == "multi":
+        ok = [c[0] for c in field["choices"]]
+        return [x for x in ok if x in (v or [])]
+    if kind == "tagset":
+        out = []
+        for t in v or []:
+            f, val = str((t or {}).get("field") or ""), str((t or {}).get("value") or "")
+            if not f:
+                continue
+            if f not in field["choices"]:
+                raise WorkflowError(f"{label}: tggr can't set {f}")
+            out.append({"field": f, "value": val})
+        return out
+    if kind in ("folder", "library"):
+        return os.path.normpath(str(v).strip()) if str(v).strip() else ""
+    return str(v)
 
 
 def check(name: str, schedule: dict | None, steps: list[dict]) -> tuple[dict | None, list[dict]]:
     """Validate and normalise a workflow; raise WorkflowError saying what's wrong."""
+    from api.jobs import _under_music_dir
     if not (name or "").strip():
         raise WorkflowError("Give the workflow a name")
     if schedule is not None:
@@ -85,44 +231,59 @@ def check(name: str, schedule: dict | None, steps: list[dict]) -> tuple[dict | N
         if not days:
             raise WorkflowError("Schedule: pick at least one day, or run it by hand only")
         schedule = {"time": t, "days": days}
-    by_type = {s.get("type"): s for s in steps}
-    out = []
-    for default in DEFAULT_STEPS:
-        s = {**default, **by_type.get(default["type"], {})}
-        s = {k: s[k] for k in default}           # only known settings
+    steps = upgrade(list(steps or []))
+    if not steps or steps[0].get("type") != "scan":
+        raise WorkflowError("A workflow starts with Scan a folder")
+    out, used, phase = [], {}, SOURCE
+    for i, raw in enumerate(steps, 1):
+        a = ACTIONS.get(raw.get("type"))
+        if a is None:
+            raise WorkflowError(f"Step {i}: no such action {raw.get('type')!r}")
+        label = f"Step {i} ({a['label']})"
+        if a["phase"] < phase:
+            raise WorkflowError(f"{label} has to come before {PHASE_NAMES[phase]}")
+        phase = a["phase"]
+        group = a.get("group", raw["type"])
+        used[group] = used.get(group, 0) + 1
+        if a["max"] and used[group] > a["max"]:
+            what = "Move step" if group == "move" else f"{a['label']} step"
+            raise WorkflowError(f"Only one {what} per workflow")
+        s = {"type": raw["type"]}
+        for f in a["fields"]:
+            s[f["key"]] = _value(f, raw.get(f["key"]), label)
         out.append(s)
-    scan, match, lyrics, move, notify = (_step(out, k) for k in STEP_TYPES)
-    folder = os.path.normpath(str(scan["folder"]).strip()) if str(scan["folder"]).strip() else ""
-    if not folder:
-        raise WorkflowError("Pick the folder to scan")
-    from api.jobs import _under_music_dir
-    if not _under_music_dir(folder):
+    scan = out[0]
+    if not scan["folder"]:
+        raise WorkflowError("Scan a folder: pick the folder")
+    if not _under_music_dir(scan["folder"]):
         raise WorkflowError("The folder to scan must be inside a music directory (Settings → Libraries)")
-    scan["folder"] = folder
-    scan["settle_minutes"] = max(0, min(24 * 60, int(scan["settle_minutes"])))
-    stage_at, apply_at = float(match["stage_at"]), float(match["apply_at"])
-    if not 0.5 <= stage_at <= 1 or not 0.5 <= apply_at <= 1:
-        raise WorkflowError("Match thresholds: 50% to 100%")
-    if apply_at < stage_at:
-        raise WorkflowError("Write at must be at least Stage at")
-    match.update(stage_at=round(stage_at, 3), apply_at=round(apply_at, 3),
-                 margin=round(max(0.0, min(0.5, float(match["margin"]))), 3),
-                 tries=max(1, min(20, int(match["tries"]))), original_year=bool(match["original_year"]))
-    lyrics["enabled"] = bool(lyrics["enabled"])
-    if lyrics["prefer"] not in ("synced", "plain"):
-        raise WorkflowError("Lyrics: prefer synced or plain")
-    move["enabled"] = bool(move["enabled"])
-    if move["enabled"]:
-        from api.config import get_library_roots
-        lib = os.path.normpath(str(move["library"]).strip()) if str(move["library"]).strip() else ""
-        if lib not in {str(r) for r in get_library_roots()}:
-            raise WorkflowError("Move to: pick a library")
-        move["library"] = lib
-    notify["enabled"] = bool(notify["enabled"])
-    if notify["when"] not in ("always", "changes", "problems"):
-        raise WorkflowError("Notify: always, changes or problems")
-    notify["urls"] = str(notify.get("urls") or "")
+    for i, s in enumerate(out, 1):
+        t = s["type"]
+        if t == "match" and s["apply_at"] < s["stage_at"]:
+            raise WorkflowError("Match: Carry on at must be at least Stage at")
+        if t == "move":
+            from api.config import get_library_roots
+            if s["library"] not in {str(r) for r in get_library_roots()}:
+                raise WorkflowError("Move into a library: pick a library")
+        if t == "move_folder":
+            if not s["folder"]:
+                raise WorkflowError("Move to a folder: pick the folder")
+            if not _under_music_dir(s["folder"]):
+                raise WorkflowError("Move to a folder: it must be inside a music directory")
+            if _inside(s["folder"], scan["folder"]):
+                raise WorkflowError("Move to a folder: not inside the scanned folder (the next run would "
+                                    "pick the albums up again)")
+        if t == "set_tags" and not s["tags"]:
+            raise WorkflowError(f"Step {i} (Set tags): add a tag to set, or remove the step")
     return schedule, out
+
+
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _notify(steps: list[dict]) -> dict | None:
+    return next((s for s in steps if s["type"] == "notify"), None)
 
 
 def public(w: dict | None) -> dict | None:
@@ -141,7 +302,7 @@ def _row(r) -> dict:
     d = dict(r)
     d["enabled"] = bool(d["enabled"])
     d["schedule"] = json.loads(d["schedule"]) if d["schedule"] else None
-    d["steps"] = json.loads(d["steps"])
+    d["steps"] = upgrade(json.loads(d["steps"]))
     return d
 
 
@@ -169,11 +330,12 @@ def save(wid: int | None, name: str, enabled: bool, schedule: dict | None, steps
     from core import secrets
     sent = next((s for s in steps if s.get("type") == "notify"), {})
     old = get(wid) if wid is not None else None
-    keep = next((s.get("urls", "") for s in (old or {}).get("steps", []) if s["type"] == "notify"), "")
+    keep = (_notify((old or {}).get("steps", [])) or {}).get("urls", "")
     urls = keep if sent.get("urls") is None else secrets.seal(str(sent["urls"]).strip())
     steps = [{**s, "urls": ""} if s.get("type") == "notify" else s for s in steps]
     schedule, steps = check(name, schedule, steps)
-    _step(steps, "notify")["urls"] = urls
+    if (n := _notify(steps)) is not None:
+        n["urls"] = urls
     # Due times already past don't fire on save: the first run is the next one.
     due = last_due(schedule, datetime.datetime.now())
     stamp = due.timestamp() if due else None
@@ -381,19 +543,32 @@ def _signature(paths: list[str]) -> tuple[str, float]:
 
 
 class Run:
+    """One run: albums found by the source go through each step in order.
+    An album's `outcome` stays None while it's still going."""
+
     def __init__(self, run_id: str, w: dict, dry_run: bool, retry_seen: bool):
         self.id, self.w, self.dry, self.retry = run_id, w, dry_run, retry_seen
-        self.steps = {s["type"]: s for s in w["steps"]}
+        self.steps = w["steps"]
         self.albums: list[dict] = []
         self.notes: list[str] = []
         self.change_id: int | None = None
         self.cancelled = False
         self.skipped_seen = 0
+        self.folder = self.steps[0]["folder"]
+
+    @property
+    def going(self) -> list[dict]:
+        return [a for a in self.albums if a.get("outcome") is None]
+
+    def drop(self, a: dict, outcome: str, *reasons: str) -> None:
+        a["outcome"] = outcome
+        a.setdefault("reasons", []).extend(r for r in reasons if r)
 
     def counts(self) -> dict:
         c: dict = {}
         for a in self.albums:
-            c[a["outcome"]] = c.get(a["outcome"], 0) + 1
+            if a.get("outcome"):
+                c[a["outcome"]] = c.get(a["outcome"], 0) + 1
         if self.skipped_seen:
             c["seen"] = self.skipped_seen
         return c
@@ -405,24 +580,54 @@ class Run:
         _update(self.id, phase=name, done=done, total=total, albums=self.albums)
 
     async def go(self) -> None:
+        handlers = {"filter": self.filter, "match": self.match, "lyrics": self.lyrics,
+                    "replaygain": self.replaygain, "set_tags": self.set_tags, "move": self.move,
+                    "move_folder": self.move_folder}
+        after = {"covers": self.covers, "cleanup": self.cleanup}
         try:
-            found = await self.scan()
-            await self.match(found)
-            going = [a for a in self.albums if a["outcome"] == FILED]
-            if going and self.steps["lyrics"]["enabled"]:
-                await self.lyrics(going)
-            if going and self.steps["move"]["enabled"]:
-                await asyncio.to_thread(self.move, going)
+            await self.scan()
+            for s in self.steps[1:]:
+                if s["type"] in handlers and self.going:
+                    await handlers[s["type"]](s)
             if not self.dry:
                 await asyncio.to_thread(self.write)
+            else:
+                self.settle()
+            for s in self.steps[1:]:
+                if s["type"] in after:
+                    await after[s["type"]](s)
+            if not self.dry:
                 await asyncio.to_thread(self.remember)
         except Cancelled:
+            for a in self.going:
+                a["outcome"] = REVIEW if a.get("changes") else UNCHANGED
             self.notes.append("Cancelled: nothing was written. What was staged stays in Review.")
+        finally:
+            for a in self.albums:
+                a.pop("_tags", None)
 
-    # 1. scan ---------------------------------------------------------------
-    async def scan(self) -> list[dict]:
+    def _tags(self, conn, a: dict) -> dict[int, dict]:
+        """Each track's tags as they'd be written: file, staged, and (dry run) planned."""
+        from api.tags import _rows
+        from core import staging
+        rows = _rows(conn, a["ids"])
+        entries = staging.load(conn, a["ids"])
+        out = {}
+        for r in rows:
+            t = staging.effective(r, entries.get(r["id"]))
+            if self.dry:
+                t = {**t, **a.get("_tags", {}).get(r["id"], {})}
+            out[r["id"]] = t
+        return out
+
+    def _plan(self, a: dict, tid: int, change: dict) -> None:
+        """Note a change for a dry run's later steps (planned paths, filters)."""
+        a.setdefault("_tags", {}).setdefault(tid, {}).update(change)
+
+    # source: scan -----------------------------------------------------------
+    async def scan(self) -> None:
         from core.tasks import active_scan, create_scan_job, get_job, run_scan_job
-        folder = self.steps["scan"]["folder"]
+        folder = self.folder
         if not os.path.isdir(folder):
             raise WorkflowError(f"The folder to scan isn't there: {folder}")
         self.phase("waiting for another scan")
@@ -450,56 +655,97 @@ class Run:
         groups: dict[str, list] = {}
         for r in rows:
             groups.setdefault(album_key(r["directory"], folder), []).append(r)
-        settle = self.steps["scan"]["settle_minutes"] * 60
-        out = []
+        settle = self.steps[0]["settle_minutes"] * 60
         for d, tracks in groups.items():
             sig, newest = _signature([t["path"] for t in tracks])
             album = _common(tracks, "album") or Path(d).name
             artist = _common(tracks, "album_artist") or _common(tracks, "artist")
             entry = {"directory": d, "album": album, "artist": artist, "tracks": len(tracks),
-                     "ids": [t["id"] for t in tracks], "signature": sig}
+                     "ids": [t["id"] for t in tracks], "signature": sig, "outcome": None}
             if settle and time.time() - newest < settle:
-                self.albums.append({**entry, "outcome": WAITING,
-                                    "reasons": [f"changed in the last {settle // 60} minutes: next run"]})
+                self.drop(entry, WAITING, f"changed in the last {settle // 60} minutes: next run")
+                self.albums.append(entry)
                 continue
             if not self.retry and seen.get(d) == sig:
                 self.skipped_seen += 1
                 continue
-            out.append(entry)
-        if not out and not self.albums:
+            self.albums.append(entry)
+        if not self.albums:
             self.notes.append("Nothing new in " + folder)
-        return out
 
-    # 2. match --------------------------------------------------------------
-    async def match(self, found: list[dict]) -> None:
-        for i, a in enumerate(found):
-            self.phase(f"matching {a['album']}", i, len(found))
+    # filter -----------------------------------------------------------------
+    async def filter(self, s: dict) -> None:
+        self.phase("checking albums")
+        with db() as conn:
+            for a in self.going:
+                tags = self._tags(conn, a)
+                paths = [r[0] for r in conn.execute(
+                    f"SELECT path FROM tracks WHERE id IN ({','.join('?' * len(a['ids']))})", a["ids"])]
+                why = []
+                if s["min_tracks"] and a["tracks"] < s["min_tracks"]:
+                    why.append(f"{a['tracks']} tracks (at least {s['min_tracks']})")
+                if s["formats"]:
+                    other = sorted({Path(p).suffix.lower().lstrip(".") for p in paths} - set(s["formats"]))
+                    if other:
+                        why.append(f"has {', '.join(x.upper() for x in other)} files")
+                for f in s["require_tags"]:
+                    n = sum(1 for t in tags.values() if not str(t.get(f) or "").strip())
+                    if n:
+                        why.append(f"{n} tracks without {f.replace('_', ' ')}")
+                if s["skip_in_library"] and (where := self._in_library(conn, a, tags)):
+                    why.append(f"already in {where}")
+                if why:
+                    staged = " (its staged tags wait in Review)" if a.get("changes") and not self.dry else ""
+                    self.drop(a, SKIPPED, "; ".join(why) + staged)
+
+    def _in_library(self, conn, a: dict, tags: dict) -> str | None:
+        """A folder outside the scanned one holding the same release (or album + artist)."""
+        from api.config import get_library_roots
+        roots = [str(r) for r in get_library_roots()]
+        t = next(iter(tags.values()), {})
+        rid = (a.get("release") or {}).get("id") or t.get("mb_album_id")
+        if rid:
+            q, args = "SELECT directory FROM tracks WHERE mb_album_id = ?", [rid]
+        elif t.get("album") and (t.get("album_artist") or t.get("artist")):
+            q = ("SELECT directory FROM tracks WHERE album = ? COLLATE NOCASE"
+                 " AND COALESCE(NULLIF(album_artist, ''), artist) = ? COLLATE NOCASE")
+            args = [t["album"], t.get("album_artist") or t["artist"]]
+        else:
+            return None
+        for (d,) in conn.execute(q + " LIMIT 50", args):
+            if not _inside(d, self.folder) and any(_inside(d, r) for r in roots):
+                return d
+        return None
+
+    # match ------------------------------------------------------------------
+    async def match(self, s: dict) -> None:
+        going = self.going
+        for i, a in enumerate(going):
+            self.phase(f"matching {a['album']}", i, len(going))
             try:
-                await self._match_one(a)
+                await self._match_one(a, s)
             except Cancelled:
                 raise
             except Exception as exc:  # noqa: BLE001 -- one album's failure isn't the run's
                 logger.exception("workflow match %s", a["directory"])
                 a.update(outcome=ERROR, error=str(exc))
-            self.albums.append(a)
 
-    async def _match_one(self, a: dict) -> None:
+    async def _match_one(self, a: dict, m: dict) -> None:
         from fastapi import HTTPException
-        from api.lookup import AlbumSearch, _album_search, _selection, release_changes
+        from api.lookup import _album_search, _selection, release_changes, AlbumSearch
         from core import albummatch, mblookups, staging
         from core.providers import musicbrainz as mbp
-        m = self.steps["match"]
         try:
             res = await _album_search(AlbumSearch(track_ids=a["ids"]))
         except HTTPException as exc:
-            a.update(outcome=NO_MATCH, reasons=[str(exc.detail)])
+            self.drop(a, NO_MATCH, str(exc.detail))
             return
         cands = res["candidates"]
         if not cands:
             if not self.dry:
                 with db() as conn:
                     mblookups.record(conn, a["ids"])
-            a.update(outcome=NO_MATCH, reasons=["MusicBrainz has no release by that name"])
+            self.drop(a, NO_MATCH, "MusicBrainz has no release by that name")
             return
         with db() as conn:
             tracks = _selection(conn, a["ids"])
@@ -513,7 +759,7 @@ class Run:
             if q["quality"] >= 0.995 and q["matched"] == q["local"] == q["release_tracks"]:
                 break
         if not scored:
-            a.update(outcome=NO_MATCH, reasons=["MusicBrainz didn't return the releases"])
+            self.drop(a, NO_MATCH, "MusicBrainz didn't return the releases")
             return
         scored.sort(key=lambda x: -x[0]["quality"])
         q, rel, c = scored[0]
@@ -529,18 +775,17 @@ class Run:
             reasons.append(f"it has {q['release_tracks']} tracks, you have {q['local']}")
         # Another edition of the same album (same release group) scoring alike is
         # no doubt about the tags; a different album close behind is.
-        other = next((s for s in scored[1:] if s[1].get("rg_id") != rel.get("rg_id")), None)
+        other = next((x for x in scored[1:] if x[1].get("rg_id") != rel.get("rg_id")), None)
         if other and not c.get("by_disc_id") and q["quality"] - other[0]["quality"] < m["margin"]:
             reasons.append(f"close second: {other[1].get('album')} by {other[1].get('album_artist')}"
                            f" ({round(other[0]['quality'] * 100)}%)")
         if q["quality"] < m["stage_at"]:
-            a.update(outcome=NO_MATCH, reasons=[f"best fit {round(q['quality'] * 100)}%"
-                                                f" (stage at {round(m['stage_at'] * 100)}%)"] + reasons)
+            self.drop(a, NO_MATCH, f"best fit {round(q['quality'] * 100)}% (stage at {round(m['stage_at'] * 100)}%)",
+                      *reasons)
             return
-        writes = q["quality"] >= m["apply_at"] and not reasons
+        goes = q["quality"] >= m["apply_at"] and not reasons
         if q["quality"] < m["apply_at"]:
-            reasons.insert(0, f"fit {round(q['quality'] * 100)}% (write at {round(m['apply_at'] * 100)}%)")
-        a.update(outcome=FILED if writes else REVIEW, reasons=reasons)
+            reasons.insert(0, f"fit {round(q['quality'] * 100)}% (carry on at {round(m['apply_at'] * 100)}%)")
         pairs_all = albummatch.match(tracks, rel["tracks"])
         pairs = {tid: key for tid, (key, _) in pairs_all.items() if key}
         unpaired = [tid for tid, (key, _) in pairs_all.items() if not key]
@@ -548,8 +793,9 @@ class Run:
         with db() as conn:
             rows, todo, errors = release_changes(conn, rel, pairs, unpaired, albummatch.FIELDS,
                                                  m["original_year"], KEEP)
-            a["changes"] = len(todo)
-            a["_tags"] = {r["id"]: ch for r, ch in todo}      # for a dry run's planned paths
+            a["changes"] = a.get("changes", 0) + len(todo)
+            for r, ch in todo:
+                self._plan(a, r["id"], ch)
             if todo and not self.dry:
                 step = staging.Step(conn, f"Workflow “{self.w['name']}”: MusicBrainz {rel['album']}"
                                           f" ({len(todo)} tracks)")
@@ -557,22 +803,26 @@ class Run:
                     staging.stage_edit(conn, row, change, step)
                 step.save()
         if errors:
-            a.setdefault("reasons", []).append(f"{len(errors)} tracks couldn't be paired")
+            reasons.append(f"{len(errors)} tracks couldn't be paired")
+        if not goes:
+            self.drop(a, REVIEW, *reasons)
+        elif reasons:
+            a.setdefault("reasons", []).extend(reasons)
 
-    # 3. lyrics -------------------------------------------------------------
-    async def lyrics(self, going: list[dict]) -> None:
-        from api.tags import _rows
+    # lyrics -----------------------------------------------------------------
+    async def lyrics(self, s: dict) -> None:
         from core import lyricsgroups, staging
         from core.lyrics import RateLimited
-        prefer = self.steps["lyrics"]["prefer"]
+        from api.tags import _rows
+        going = self.going
         ids = [i for a in going for i in a["ids"]]
         if self.dry:
             self.notes.append(f"Lyrics: would look up {len(ids)} tracks")
             return
         with db() as conn:
-            rows = _rows(conn, ids)
-            entries = staging.load(conn, ids)
-        eff = {r["id"]: staging.effective(r, entries.get(r["id"])) for r in rows}
+            eff = {}
+            for a in going:
+                eff.update(self._tags(conn, a))
         want = [i for i in ids if i in eff and lyricsgroups.kind(eff[i].get("lyrics")) != "synced"]
         hits: dict[int, str] = {}
         statuses: dict[int, str] = {}
@@ -580,7 +830,7 @@ class Run:
         for n, tid in enumerate(want):
             self.phase("lyrics", n, len(want))
             try:
-                res = await asyncio.to_thread(lyricsgroups.look_up, eff[tid], lyricsgroups.LOOKUP, prefer)
+                res = await asyncio.to_thread(lyricsgroups.look_up, eff[tid], lyricsgroups.LOOKUP, s["prefer"])
                 res = lyricsgroups.upgrade(eff[tid].get("lyrics"), res)
             except RateLimited as exc:
                 stopped = str(exc)
@@ -605,33 +855,107 @@ class Run:
                 step.save()
         for a in going:
             a["lyrics"] = sum(1 for i in a["ids"] if i in hits)
+            a["changes"] = a.get("changes", 0) + a["lyrics"]
         if stopped:
             self.notes.append(f"Lyrics stopped by LRCLIB's rate limit after {len(statuses)} tracks: {stopped}")
 
-    # 4. move ---------------------------------------------------------------
-    def move(self, going: list[dict]) -> None:
+    # replaygain -------------------------------------------------------------
+    async def replaygain(self, s: dict) -> None:
+        from core import staging
+        from core.replaygain import RgError, measure, rg_tool
+        from core.tagger import RG_FIELDS, read_replaygain
+        if not rg_tool():
+            self.notes.append("ReplayGain: skipped, rsgain isn't installed")
+            return
+        going = self.going
+        if self.dry:
+            self.notes.append(f"ReplayGain: would measure {sum(a['tracks'] for a in going)} tracks")
+            return
+        for i, a in enumerate(going):
+            self.phase(f"ReplayGain {a['album']}", i, len(going))
+            with db() as conn:
+                paths = {r["id"]: r["path"] for r in conn.execute(
+                    f"SELECT id, path FROM tracks WHERE id IN ({','.join('?' * len(a['ids']))})", a["ids"])}
+            try:
+                got = await asyncio.to_thread(measure, sorted(paths.values()), album=s["album_gain"])
+            except RgError as exc:
+                a.setdefault("reasons", []).append(f"ReplayGain not measured: {exc}")
+                continue
+            with db() as conn:
+                step = staging.Step(conn, f"Workflow “{self.w['name']}”: ReplayGain for {a['album']}")
+                for tid, path in paths.items():
+                    if path not in got:
+                        continue
+                    cur = read_replaygain(path)     # what the file holds now, for Review and undo
+                    conn.execute(f"UPDATE tracks SET {', '.join(f'{f} = ?' for f in RG_FIELDS)} WHERE id = ?",
+                                 [*(cur[f] for f in RG_FIELDS), tid])
+                    row = conn.execute("SELECT * FROM tracks WHERE id = ?", (tid,)).fetchone()
+                    staging.stage(conn, row, got[path], step=step)
+                step.save()
+            a["replaygain"] = True
+            a["changes"] = a.get("changes", 0) + len(got)
+
+    # set tags ---------------------------------------------------------------
+    async def set_tags(self, s: dict) -> None:
+        from core import staging
+        from api.tags import _rows
+        self.phase("setting tags")
+        with db() as conn:
+            step = None if self.dry else staging.Step(
+                conn, f"Workflow “{self.w['name']}”: set {', '.join(t['field'] for t in s['tags'])}")
+            for a in self.going:
+                tags = self._tags(conn, a)
+                rows = {r["id"]: r for r in _rows(conn, a["ids"])}
+                n = 0
+                for tid, t in tags.items():
+                    change = {x["field"]: x["value"] for x in s["tags"]
+                              if not (s["only_empty"] and str(t.get(x["field"]) or "").strip())
+                              and str(t.get(x["field"]) or "") != x["value"]}
+                    if not change:
+                        continue
+                    n += 1
+                    self._plan(a, tid, change)
+                    if step:
+                        staging.stage_edit(conn, rows[tid], change, step)
+                a["changes"] = a.get("changes", 0) + n
+            if step:
+                step.save()
+
+    # move -------------------------------------------------------------------
+    async def move(self, s: dict) -> None:
+        await asyncio.to_thread(self._move, s, None)
+
+    async def move_folder(self, s: dict) -> None:
+        await asyncio.to_thread(self._move, None, s["folder"])
+
+    def _move(self, lib: dict | None, folder: str | None) -> None:
+        """Plan each album's new paths (a library's layout, or the folder as it is
+        into `folder`) and stage them; an album that can't go stays put (held)."""
         from api.tags import _in_library, _rows
         from core import groups as grp, staging
         from core.layout import Layouts
         self.phase("planning moves")
         layouts = Layouts()
-        target = next((r for r in layouts.roots if str(r) == self.steps["move"]["library"]), None)
-        if target is None:
-            raise WorkflowError("Move to: that library isn't a library root any more")
+        target = None
+        if lib:
+            target = next((r for r in layouts.roots if str(r) == lib["library"]), None)
+            if target is None:
+                raise WorkflowError("Move into a library: that library isn't a library root any more")
         with db() as conn:
             plans: list[tuple] = []
-            for a in going:
+            for a in self.going:
                 rows = _rows(conn, a["ids"])
-                entries = staging.load(conn, a["ids"])
-                assigned = grp.members(conn, a["ids"])
+                tags = self._tags(conn, a)
+                assigned = grp.members(conn, a["ids"]) if target else {}
                 dests, problem = [], None
                 for row in rows:
-                    tags = staging.effective(row, entries.get(row["id"]))
-                    if self.dry:
-                        tags = {**tags, **a.get("_tags", {}).get(row["id"], {})}
                     try:
-                        dest = _in_library(row, target, "layout", layouts.roots, layouts, tags,
-                                           assigned.get(row["id"], []))
+                        if target:
+                            dest = _in_library(row, target, "layout", layouts.roots, layouts, tags[row["id"]],
+                                               assigned.get(row["id"], []))
+                        else:
+                            dest = str(Path(folder) / Path(a["directory"]).name
+                                       / os.path.relpath(row["path"], a["directory"]))
                     except (staging.PlanError, grp.LayoutConflict) as exc:
                         problem = f"{row['filename']}: {exc}"
                         break
@@ -642,27 +966,44 @@ class Run:
                 if not problem and len({d for _, d in dests}) < len(dests):
                     problem = "two of its tracks would land on the same file"
                 if problem:
-                    # Tags are still written; the album stays where it is.
-                    a.update(outcome=HELD, reasons=[*a.get("reasons", []), f"not moved: {problem}"])
+                    # Its changes are still written; the album stays where it is.
+                    a["held"] = f"not moved: {problem}"
                     continue
                 a["dest"] = str(Path(dests[0][1]).parent) if dests else None
                 plans.append((a, dests))
             if plans and not self.dry:
-                step = staging.Step(conn, f"Workflow “{self.w['name']}”: move {len(plans)} albums"
-                                          f" to {target.name}")
+                where = target.name if target else Path(folder).name
+                step = staging.Step(conn, f"Workflow “{self.w['name']}”: move {len(plans)} albums to {where}")
                 for _, dests in plans:
                     for row, dest in dests:
                         staging.stage(conn, row, new_path=dest if dest != row["path"] else None, step=step)
                 step.save()
 
-    # 5. write --------------------------------------------------------------
+    # write ------------------------------------------------------------------
+    def settle(self, written: set[int] | None = None) -> None:
+        """The outcome of each album still going (after writing, or as a dry run would)."""
+        for a in self.going:
+            if a.get("held"):
+                self.drop(a, HELD, a.pop("held"))
+            elif a.get("dest"):
+                a["outcome"] = FILED
+            elif a.get("changes") or (written is not None and set(a["ids"]) & written):
+                a["outcome"] = TAGGED
+            else:
+                a["outcome"] = UNCHANGED
+
     def write(self) -> None:
         from core import staging
-        going = [a for a in self.albums if a["outcome"] in (FILED, HELD)]
+        going = self.going
         if not going:
             return
         self.phase("writing")
         ids = [i for a in going for i in a["ids"]]
+        with db() as conn:
+            staged = set(staging.load(conn, ids))
+        if not staged:
+            self.settle(set())
+            return
         n = len(going)
         summary = f"Workflow “{self.w['name']}”: {n} album{'s' if n != 1 else ''}"
 
@@ -670,27 +1011,85 @@ class Run:
             _update(self.id, phase=f"writing {name}"[:200], done=done, total=total)
 
         with db() as conn:
-            res = staging.apply(conn, ids, summary, progress=progress)
+            res = staging.apply(conn, [i for i in ids if i in staged], summary, progress=progress)
         self.change_id = res.get("change_id")
         bad = {e["id"]: e["error"] for e in res["errors"] if e.get("id") is not None}
         for a in going:
             errs = [bad[i] for i in a["ids"] if i in bad]
             if errs:
+                a.pop("held", None)
                 a.update(outcome=ERROR, error=f"{len(errs)} tracks not written: {errs[0]}")
-            elif a["outcome"] == HELD:
-                a["outcome"] = TAGGED if not self.steps["move"]["enabled"] else HELD
-        if not self.steps["move"]["enabled"]:
-            for a in going:
-                if a["outcome"] == FILED:
-                    a["outcome"] = TAGGED
+        self.settle(staged)
 
-    # 6. remember -----------------------------------------------------------
+    # after: covers ----------------------------------------------------------
+    async def covers(self, s: dict) -> None:
+        from api.config import _load
+        from api.lookup import _caa_size, _fetch_caa
+        from core import covers
+        cfg = _load()
+        done = [a for a in self.albums if a.get("outcome") in (FILED, TAGGED, UNCHANGED, HELD) and a.get("release")]
+        if self.dry:
+            if done:
+                self.notes.append(f"Cover art: would look for {len(done)} albums")
+            return
+        want_folder, want_embed = s["where"] in ("folder", "both"), s["where"] in ("embed", "both")
+        size = max(cfg.cover_folder_size if want_folder else 0, cfg.cover_embed_size if want_embed else 0)
+        for i, a in enumerate(done):
+            self.phase(f"cover art {a['album']}", i, len(done))
+            with db() as conn:
+                rows = conn.execute(f"SELECT * FROM tracks WHERE id IN ({','.join('?' * len(a['ids']))})",
+                                    a["ids"]).fetchall()
+            if not rows:
+                continue
+            d = album_key(rows[0]["directory"], str(Path(rows[0]["directory"]).parent))
+            need_folder = want_folder and not (s["only_missing"] and covers.read_folder(d))
+            need_embed = [r for r in rows if want_embed and not (s["only_missing"] and r["has_cover"])]
+            if not need_folder and not need_embed:
+                continue
+            try:
+                mime, data = await asyncio.to_thread(_fetch_caa, a["release"]["id"], _caa_size(size))
+            except Exception as exc:  # noqa: BLE001 -- 404: the release has no art
+                a.setdefault("reasons", []).append(f"no cover art: {exc}")
+                continue
+            got = []
+            with db() as conn:
+                if need_folder:
+                    covers.write_folder(conn, d, mime, data, cfg.cover_folder_size)
+                    got.append("folder")
+                for r in need_embed:
+                    covers.set_track(conn, r, mime, data, cfg.cover_embed_size)
+                if need_embed:
+                    got.append("embedded")
+            a["cover"] = " + ".join(got)
+
+    # after: cleanup ---------------------------------------------------------
+    async def cleanup(self, s: dict) -> None:
+        from core import emptydirs
+        from core.history import log_change
+        found = await asyncio.to_thread(emptydirs.find, [self.folder])
+        if not found:
+            return
+        if self.dry:
+            self.notes.append(f"Would remove {len(found)} emptied folders")
+            return
+        moved, errors = await asyncio.to_thread(emptydirs.delete, [f["dir"] for f in found], [self.folder])
+        if moved:
+            with db() as conn:
+                n = len(moved)
+                log_change(conn, "delete_folders",
+                           f"Workflow “{self.w['name']}”: removed {n} emptied folder{'s' if n != 1 else ''}",
+                           [], files=moved)
+            self.notes.append(f"Removed {len(moved)} emptied folders (to the trash)")
+        for e in errors:
+            self.notes.append(f"Not removed: {e['name']}: {e['error']}")
+
+    # remember ---------------------------------------------------------------
     def remember(self) -> None:
         """Album folders handled (any outcome but waiting/error) are skipped until their files change."""
         now = time.time()
         with db() as conn:
             for a in self.albums:
-                if a["outcome"] in (WAITING, ERROR):
+                if a.get("outcome") in (None, WAITING, ERROR):
                     continue
                 # Files written or moved changed; note them as they are now.
                 paths = [r[0] for r in conn.execute(
@@ -700,8 +1099,6 @@ class Run:
                              " VALUES (?, ?, ?, ?, ?) ON CONFLICT(workflow_id, directory) DO UPDATE SET"
                              " signature = excluded.signature, outcome = excluded.outcome, at = excluded.at",
                              (self.w["id"], a["directory"], sig, a["outcome"], now))
-        for a in self.albums:
-            a.pop("_tags", None)
 
 
 def _common(rows, field: str) -> str | None:
@@ -711,12 +1108,14 @@ def _common(rows, field: str) -> str | None:
 
 # ─── Notifications ──────────────────────────────────────────────────────────
 
-LABELS = {FILED: "filed", TAGGED: "tagged", REVIEW: "to review", NO_MATCH: "no match",
-          HELD: "tagged, not moved", ERROR: "failed", WAITING: "still copying", "seen": "seen before"}
+LABELS = {FILED: "filed", TAGGED: "tagged", UNCHANGED: "unchanged", REVIEW: "to review", SKIPPED: "skipped",
+          NO_MATCH: "no match", HELD: "written, not moved", ERROR: "failed", WAITING: "still copying",
+          "seen": "seen before"}
 
 
 def summary_line(counts: dict) -> str:
-    parts = [f"{counts[k]} {LABELS[k]}" for k in (FILED, TAGGED, REVIEW, HELD, NO_MATCH, ERROR, WAITING)
+    parts = [f"{counts[k]} {LABELS[k]}" for k in (FILED, TAGGED, UNCHANGED, REVIEW, HELD, SKIPPED, NO_MATCH,
+                                                  ERROR, WAITING)
              if counts.get(k)]
     return ", ".join(parts) or "nothing new"
 
@@ -737,8 +1136,10 @@ def report_text(run: dict, public_url: str = "") -> tuple[str, str]:
             line += f" ({round(a['quality'] * 100)}%)"
         if a.get("dest"):
             line += f" → {a['dest']}"
+        if a.get("cover"):
+            line += f" (cover: {a['cover']})"
         why = a.get("error") or "; ".join(a.get("reasons") or [])
-        if why and a["outcome"] != FILED:
+        if why and a["outcome"] not in (FILED, TAGGED):
             line += f"\n   {why}"
         lines.append(line)
     lines += run.get("notes") or []
@@ -766,7 +1167,7 @@ def targets(w: dict | None) -> str:
     from api.config import _load
     own = ""
     if w:
-        own = next((s.get("urls", "") for s in w["steps"] if s["type"] == "notify"), "")
+        own = (_notify(w["steps"]) or {}).get("urls", "")
         own = secrets.unseal(own, "workflow notify urls") if own else ""
     return own or _load().notify_urls
 
@@ -786,8 +1187,8 @@ def send(urls_text: str, title: str, body: str) -> tuple[int, str | None]:
 
 
 def notify_run(run: dict | None, w: dict) -> None:
-    step = next((s for s in w["steps"] if s["type"] == "notify"), None)
-    if not run or not step or not step["enabled"] or not wants(step["when"], run):
+    step = _notify(w["steps"])
+    if not run or not step or not wants(step["when"], run):
         return
     from api.config import _load
     title, body = report_text(run, _load().public_url)

@@ -2077,6 +2077,31 @@ button.scan-status[hidden] { display: none; }
 .wf-spacer { flex: 1; }
 .wf-danger { color: var(--danger, #c0392b); }
 #wf-urls { width: 100%; font-family: var(--mono, monospace); }
+.wf-step { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 10px; margin: 8px 0; background: var(--bg-card, transparent); }
+.wf-step-head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+.wf-step-n { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+.wf-step-head .btn:disabled { opacity: .35; }
+.wf-field { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; column-gap: 12px; margin: 6px 0; font-size: 13px; }
+.wf-field-label { color: var(--text-dim); }
+.wf-field-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.wf-field-control .tog-row { margin: 0; }
+.wf-field-control textarea { width: 100%; font-family: var(--mono, monospace); }
+.wf-field-control .wf-buttons { margin-top: 4px; }
+.wf-folder { display: flex; gap: 6px; flex: 1; min-width: 0; }
+.wf-folder input { flex: 1; min-width: 0; }
+.wf-tagrow { display: flex; gap: 6px; width: 100%; }
+.wf-tagrow input { flex: 1; min-width: 0; }
+.wf-picker { border: 1px solid var(--accent); border-radius: 6px; margin: 2px 0 8px 162px; background: var(--bg); }
+.wf-pick-head { display: flex; align-items: center; gap: 6px; padding: 6px; border-bottom: 1px solid var(--border); }
+.wf-pick-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.wf-pick-list { max-height: 240px; overflow: auto; padding: 4px; }
+.wf-pick-dir { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; background: none; border: 0; padding: 4px 8px; border-radius: 4px; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.wf-pick-dir:hover { background: var(--bg-hover, rgba(127,127,127,.1)); }
+.wf-add select { margin: 4px 0; }
+@media (max-width: 640px) {
+  .wf-field { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  .wf-picker { margin-left: 0; }
+}
 
 /* Settings → Log (logs.ts) */
 .log-pane { display: flex; flex-direction: column; height: calc(100vh - 140px); }
