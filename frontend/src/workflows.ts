@@ -35,7 +35,7 @@ function scheduleText(s: WfSchedule | null): string {
   return `${days} at ${s.time}`
 }
 
-function chips(counts: Record<string, number>, dry = false): string {
+export function chips(counts: Record<string, number>, dry = false): string {
   const parts = ORDER.filter(k => counts[k]).map(k => {
     const o = OUTCOME[k]
     return `<span class="mb-score ${o.cls}" title="${esc((dry ? 'Would be: ' : '') + o.tip)}">${counts[k]} ${o.label}</span>`
@@ -113,17 +113,16 @@ function draw() {
     const last = w.last_run
     return `<div class="bg-card wf-card">
       <div class="bg-card-head">
-        <span><span class="wf-dot ${w.enabled ? 'on' : ''}" title="${w.enabled ? 'On: runs on its schedule' : 'Off: runs only by hand'}"></span>
-          <strong>${esc(w.name)}</strong></span>
+        <span>${onOff(w)} <strong>${esc(w.name)}</strong></span>
         <span class="wf-actions">
-          <button class="btn btn-primary btn-sm" data-wf-run="${w.id}" ${s.running ? 'disabled' : ''} title="Run it now">Run now</button>
-          <button class="btn btn-ghost btn-sm" data-wf-dry="${w.id}" ${s.running ? 'disabled' : ''} title="Look everything up and report what would happen; change nothing">Dry run</button>
+          ${runButtons(w, s.running)}
           <button class="btn btn-ghost btn-sm" data-wf-edit="${w.id}">Edit</button>
         </span>
       </div>
       <div class="ma-dim">${esc(scheduleText(w.schedule))}${w.enabled && w.next_run ? ` · next ${esc(fmtTime(w.next_run))}` : ''}</div>
       <div class="ma-dim">${esc(summary(w.steps))}</div>
-      ${last ? `<div class="wf-last">Last: ${esc(fmtTime(last.started_at))} <span class="mb-score ${STATUS_CLS[last.status] ?? ''}">${esc(last.status)}</span> ${chips(last.counts, !!last.dry_run)}</div>` : ''}
+      ${last ? `<div class="wf-last">Last: ${esc(fmtTime(last.started_at))} <span class="mb-score ${STATUS_CLS[last.status] ?? ''}">${esc(last.status)}</span> ${chips(last.counts, !!last.dry_run)}
+        <button class="btn btn-link btn-sm" data-wf-report="${esc(last.id)}" title="Every album: what happened and why">Report</button></div>` : ''}
     </div>`
   }).join('')
   const live = s.running ? s.runs.find(r => r.id === s.running) : null
@@ -141,7 +140,7 @@ function draw() {
     </div>
     <div class="settings-section">
       <div class="settings-section-title">Notifications</div>
-      <p class="settings-hint">Run reports go to a workflow's own targets (set in the workflow), else to these default ones. Targets are <span class="settings-link">Apprise</span> URLs, one per line — e.g. <code>discord://webhook_id/token</code>, <code>ntfys://ntfy.sh/topic</code>, <code>mailtos://user:pass@example.com</code>.</p>
+      <p class="settings-hint">Run reports go to a workflow's own targets (set in the workflow), else to these default ones. Targets are <span class="settings-link">Apprise</span> URLs, one per line — e.g. <code>discord://webhook_id/token</code>, <code>ntfys://ntfy.sh/topic</code>, <code>mailtos://smtp.gmail.com:587?user=you%40gmail.com&amp;pass=app-password&amp;to=you%40example.com&amp;mode=starttls</code>. An @ in a user name or password is written <code>%40</code>.</p>
       <label class="field-label">Default targets
         <textarea id="wf-urls" rows="3" spellcheck="false" autocomplete="off" placeholder="${s.notifySet ? 'Saved — type to replace' : 'One URL per line'}"></textarea></label>
       <label class="field-label">tggr's address, for the link in each report
@@ -166,17 +165,19 @@ function runsTable(): string {
     return `<tr class="wf-run" data-wf-open="${esc(r.id)}" title="Click for each album">
         <td>${esc(fmtTime(r.started_at))}</td><td>${esc(r.name)} <span class="ma-dim">${trig}</span></td>
         <td><span class="mb-score ${STATUS_CLS[r.status] ?? ''}">${esc(r.status)}</span></td>
-        <td>${chips(r.counts, r.dry_run)}</td><td>${took}</td></tr>
-      ${open ? `<tr class="wf-detail"><td colspan="5">${d ? detail(d) : '<span class="ma-dim">Loading…</span>'}</td></tr>` : ''}`
+        <td>${chips(r.counts, r.dry_run)}</td><td>${took}</td>
+        <td><button class="btn btn-link btn-sm" data-wf-report="${esc(r.id)}" title="The full report: every album, Review for each">Report</button></td></tr>
+      ${open ? `<tr class="wf-detail"><td colspan="6">${d ? detail(d) : '<span class="ma-dim">Loading…</span>'}</td></tr>` : ''}`
   }).join('')
-  return `<table class="pr-table bg-jobs wf-runs"><thead><tr><th>Started</th><th>Workflow</th><th>Status</th><th>Albums</th><th>Took</th></tr></thead><tbody>${rows}</tbody></table>`
+  return `<table class="pr-table bg-jobs wf-runs"><thead><tr><th>Started</th><th>Workflow</th><th>Status</th><th>Albums</th><th>Took</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
 }
 
 function albumLine(a: WfAlbum, dry: boolean): string {
   const o = OUTCOME[a.outcome] ?? { label: a.outcome, cls: '', tip: '' }
   const rel = a.release ? `<div class="ma-dim">MusicBrainz: ${esc(a.release.album)} · ${esc(a.release.artist)}${a.release.date ? ` · ${esc(a.release.date)}` : ''}${a.release.country ? ` · ${esc(a.release.country)}` : ''} · ${a.release.tracks} tracks${a.release.by_disc_id ? ' · by disc ID' : ''}${a.quality !== undefined ? ` · <span title="How well your tracks fit it: titles, numbers and lengths">fit ${pct(a.quality)}%</span>` : ''}</div>` : ''
   const why = [a.error, ...(a.reasons ?? [])].filter(Boolean).map(x => `<div class="pr-msg">${esc(String(x))}</div>`).join('')
-  const extra = [a.dest ? `→ ${esc(shortPath(a.dest) || a.dest)}` : '', a.lyrics ? `${a.lyrics} lyrics` : '',
+  const extra = [a.changes ? `<span title="Tag changes ${dry ? 'it would stage' : 'staged or written'}, lyrics included">${a.changes} change${a.changes !== 1 ? 's' : ''}</span>` : '',
+                 a.dest ? `→ ${esc(shortPath(a.dest) || a.dest)}` : '', a.lyrics ? `${a.lyrics} lyrics` : '',
                  a.replaygain ? 'ReplayGain' : '', a.cover ? `cover: ${esc(a.cover)}` : ''].filter(Boolean).join(' · ')
   return `<div class="wf-album"><span class="mb-score ${o.cls}" title="${esc((dry ? 'Would be: ' : '') + o.tip)}">${o.label}</span>
     <strong>${esc(a.artist ?? '?')} — ${esc(a.album)}</strong> <span class="ma-dim">${a.tracks} tracks · ${esc(shortPath(a.directory) || a.directory)}</span>
@@ -188,7 +189,148 @@ function detail(r: WfRun): string {
   const notes = [...(r.notes ?? []), ...(r.error ? [`Error: ${r.error}`] : [])].map(n => `<div class="pr-msg">${esc(n)}</div>`).join('')
   const hist = r.change_id ? '<div class="settings-hint">Undo the whole run from History.</div>' : ''
   return (albums || '<div class="ma-dim">No albums.</div>') + notes + hist
+    + `<button class="btn btn-link btn-sm" data-wf-report="${esc(r.id)}">Full report, with Review for each album</button>`
 }
+
+// ─── Shared with Home: on/off, Run now / Dry run, the report ────────────────
+
+/** Scheduled runs on/off: a pressed button, saved at once (it's one setting). */
+export function onOff(w: Workflow): string {
+  if (!w.schedule) return `<button type="button" class="tog wf-onoff" aria-pressed="false" disabled title="No schedule: runs only by hand">By hand</button>`
+  return `<button type="button" class="tog wf-onoff" data-wf-enable="${w.id}" aria-pressed="${w.enabled}"
+    title="${w.enabled ? 'On: runs on its schedule' : 'Off: runs only by hand'}">Scheduled</button>`
+}
+
+export function runButtons(w: Workflow, running: string | null): string {
+  const busy = running ? 'disabled' : ''
+  return `<button class="btn btn-primary btn-sm" data-wf-run="${w.id}" ${busy} title="${running ? 'A workflow is running' : 'Run it now'}">Run now</button>
+    <button class="btn btn-ghost btn-sm" data-wf-dry="${w.id}" ${busy} title="Look everything up and report what would happen; change nothing">Dry run</button>`
+}
+
+/** A Run now / Dry run / on-off / Report button, wherever it is: true when handled. */
+export async function workflowAction(b: HTMLElement): Promise<boolean> {
+  const d = b.dataset
+  if (d.wfReport) { await openRunReport(d.wfReport); return true }
+  if (d.wfEnable) {
+    const on = b.getAttribute('aria-pressed') !== 'true'
+    b.setAttribute('aria-pressed', String(on))
+    b.title = on ? 'On: runs on its schedule' : 'Off: runs only by hand'
+    try {
+      const w = await api.workflows.setEnabled(Number(d.wfEnable), on)
+      if (S) S.list = S.list.map(x => x.id === w.id ? w : x)
+      toast(`“${w.name}”: ${on ? 'runs on its schedule' : 'runs only by hand'}`, 'info')
+    } catch (e) {
+      b.setAttribute('aria-pressed', String(!on))
+      throw e
+    }
+    return true
+  }
+  if (d.wfRun || d.wfDry) {
+    const dry = !!d.wfDry
+    const { run_id } = await api.workflows.run(Number(d.wfRun ?? d.wfDry), dry)
+    toast(dry ? 'Dry run started — nothing will change' : 'Workflow started', 'info')
+    if (S) S.running = run_id
+    hooks.started(run_id)
+    return true
+  }
+  return false
+}
+
+/** What the report needs from the page (main.ts). */
+export interface WorkflowHooks {
+  review(ids: number[], label: string): void    // Review, only these tracks
+  open(directory: string): void                  // the album folder in Files
+  history(): void
+  started(runId: string): void                   // a run started from a button
+}
+let hooks: WorkflowHooks = { review() {}, open() {}, history() {}, started() {} }
+export function setWorkflowHooks(h: WorkflowHooks) { hooks = h }
+
+/** The settings pane is showing (and not editing): redraw it with fresh data. */
+export async function refreshWorkflowsPane() {
+  if (S && S.el.isConnected && !S.el.hidden && S.el.offsetParent !== null && !S.editing) await renderWorkflows(S.el)
+}
+
+/** "Workflow Ingest: 4 filed, 7 to review, 3 no match". */
+export function runSummary(r: { name: string; status: string; dry_run: boolean; counts: Record<string, number> }): string {
+  const parts = ORDER.filter(k => r.counts[k] && k !== 'seen').map(k => `${r.counts[k]} ${OUTCOME[k].label}`)
+  const status = r.status === 'done' ? '' : ` (${r.status})`
+  return `Workflow ${r.name}${r.dry_run ? ' (dry run)' : ''}: ${parts.join(', ') || 'nothing new'}${status}`
+}
+
+/** A run's full report: every album with its outcome and why, Review for each album waiting. */
+export async function openRunReport(runId: string) {
+  document.querySelector('.wf-report-overlay')?.remove()
+  const overlay = document.createElement('div')
+  overlay.className = 'fix-confirm-overlay wf-report-overlay'
+  overlay.innerHTML = `<div class="fix-confirm-modal review-modal wf-report" role="dialog" aria-label="Workflow report">
+      <div class="fix-confirm-header"><span class="fix-confirm-title">Workflow report</span>
+        <button class="btn btn-ghost btn-icon fix-confirm-close" aria-label="Close" title="Close">✕</button></div>
+      <div class="fix-confirm-body"><div class="ma-dim">Loading…</div></div>
+      <div class="fix-confirm-footer"></div></div>`
+  document.body.appendChild(overlay)
+  const body = overlay.querySelector<HTMLElement>('.fix-confirm-body')!
+  const footer = overlay.querySelector<HTMLElement>('.fix-confirm-footer')!
+  const title = overlay.querySelector<HTMLElement>('.fix-confirm-title')!
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey) }
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.review-modal:not(.wf-report)')) close() }
+  document.addEventListener('keydown', onKey)
+  overlay.addEventListener('click', e => { if (e.target === overlay) close() })
+  overlay.querySelector('.fix-confirm-close')!.addEventListener('click', close)
+
+  const draw = async () => {
+    let r: WfRun, staged: Set<number>
+    try {
+      const [run, st] = await Promise.all([api.workflows.getRun(runId), api.staged.list()])
+      r = run; staged = new Set(st.tracks.map(t => t.id))
+    } catch (e) { body.innerHTML = `<div class="review-error">${esc(errText(e))}</div>`; return }
+    const trig = r.dry_run ? 'dry run' : r.trigger === 'schedule' ? 'scheduled' : 'by hand'
+    const secs = r.finished_at ? Math.round(r.finished_at - r.started_at) : null
+    const took = secs === null ? 'running' : secs < 60 ? `took ${secs} s` : `took ${Math.round(secs / 60)} min`
+    title.textContent = `${r.name} — ${fmtTime(r.started_at)}`
+    const rank = (a: WfAlbum) => { const i = ORDER.indexOf(a.outcome); return i < 0 ? 99 : i }
+    const albums = [...r.albums].sort((a, b) => rank(a) - rank(b))
+    const rows = albums.map((a, i) => {
+      const ids = a.ids ?? []
+      const waiting = ids.filter(id => staged.has(id)).length
+      const btns: string[] = []
+      if (a.outcome === 'review' && !r.dry_run) {
+        btns.push(waiting
+          ? `<button class="btn btn-review btn-sm" data-rep-review="${i}" title="Review only this album's staged changes, then write or discard them">Review ${waiting} track${waiting !== 1 ? 's' : ''}</button>`
+          : `<span class="mb-score mb-none" title="Its staged changes were written or discarded since">reviewed</span>`)
+      }
+      const dir = a.dest || a.directory
+      btns.push(`<button class="btn btn-ghost btn-sm" data-rep-open="${i}" title="${esc(dir)}">Show</button>`)
+      return `<div class="wf-rep-album">${albumLine(a, r.dry_run)}<div class="wf-rep-btns">${btns.join('')}</div></div>`
+    }).join('')
+    const notes = [...(r.notes ?? []), ...(r.error ? [`Error: ${r.error}`] : [])].map(n => `<div class="pr-msg">${esc(n)}</div>`).join('')
+    body.innerHTML = `<div class="wf-rep-head">
+        <span class="mb-score ${STATUS_CLS[r.status] ?? ''}">${esc(r.status)}</span>
+        <span class="ma-dim">${esc(trig)} · ${esc(took)}${r.change_id ? ' · one History entry' : ''}</span></div>
+      <div class="wf-rep-chips">${chips(r.counts, r.dry_run)}</div>
+      ${notes ? `<div class="wf-rep-notes">${notes}</div>` : ''}
+      ${rows || '<div class="ma-dim">No albums.</div>'}`
+    footer.innerHTML = `${r.change_id ? '<button class="btn btn-ghost" data-rep-history title="Undo the whole run from History">History</button>' : ''}
+      <button class="btn btn-ghost" data-rep-close>Close</button>`
+    body.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rep-review], [data-rep-open]')
+      if (!b) return
+      const a = albums[Number(b.dataset.repReview ?? b.dataset.repOpen)]
+      if (b.dataset.repReview !== undefined) hooks.review(a.ids ?? [], `${a.artist ?? '?'} — ${a.album}`)
+      else { close(); hooks.open(a.dest || a.directory) }
+    }
+    footer.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button')
+      if (!b) return
+      if (b.dataset.repHistory !== undefined) { close(); hooks.history() } else close()
+    }
+  }
+  reportRedraw = () => { if (overlay.isConnected) void draw() }
+  await draw()
+}
+/** Redraw an open report (after a Review from it wrote or discarded something). */
+let reportRedraw: () => void = () => {}
+export function refreshRunReport() { reportRedraw() }
 
 // ─── Editor ─────────────────────────────────────────────────────────────────
 
@@ -487,17 +629,11 @@ export function wireWorkflows(el: HTMLElement) {
     if (!b) return
     const d = b.dataset
     try {
+      if (await workflowAction(b)) { if (d.wfEnable || d.wfRun || d.wfDry) await renderWorkflows(el); return }
       if (d.wfNew !== undefined) startEdit(null)
       else if (d.wfEdit) startEdit(s.list.find(w => w.id === Number(d.wfEdit)) ?? null)
       else if (d.wfClose !== undefined) { s.editing = null; s.picker = null; draw() }
-      else if (d.wfRun || d.wfDry) {
-        const id = Number(d.wfRun ?? d.wfDry), dry = !!d.wfDry
-        const { run_id } = await api.workflows.run(id, dry)
-        toast(dry ? 'Dry run started — nothing will change' : 'Workflow started', 'info')
-        s.running = run_id
-        s.open.add(run_id)
-        await renderWorkflows(el)
-      } else if (d.wfCancel) {
+      else if (d.wfCancel) {
         await api.workflows.cancel(d.wfCancel)
         toast('Cancelling — it stops before the next album', 'info')
       } else if (d.wfOpen) {

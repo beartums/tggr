@@ -5,6 +5,9 @@ import { api, ChangeLogEntry } from './api'
 import { esc } from './util'
 import { QUALITY_ISSUES } from './quality'
 import { LOGO_MARK } from './logo'
+import { chips, onOff, runButtons, workflowAction } from './workflows'
+import { toast } from './toast'
+import { errText } from './staged'
 
 export interface HomeActions {
   allTracks(): void
@@ -17,6 +20,7 @@ export interface HomeActions {
   scanAll(): void
   settings(section?: string): void
   about(): void
+  changed(): void          // a workflow button did something: redraw
 }
 
 export function ago(ts: number): string {
@@ -28,8 +32,9 @@ export function ago(ts: number): string {
 
 const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`
 
-export async function renderHome(el: HTMLElement, act: HomeActions) {
-  el.innerHTML = '<div class="home-loading">Loading…</div>'
+/** quiet: a redraw in place (fresh numbers), without Loading… first. */
+export async function renderHome(el: HTMLElement, act: HomeActions, quiet = false) {
+  if (!quiet) el.innerHTML = '<div class="home-loading">Loading…</div>'
   let h, about
   try { [h, about] = await Promise.all([api.home(), api.about()]) } catch (e) {
     el.innerHTML = `<div class="review-error">${esc(String(e))}</div>`; return
@@ -40,6 +45,17 @@ export async function renderHome(el: HTMLElement, act: HomeActions) {
   if (h.staged) todo.push(`<button class="home-row" data-go="review"><b>${plural(h.staged, 'staged change')}</b><span>review and write them</span></button>`)
   for (const j of h.jobs) todo.push(`<button class="home-row" data-go="background"><b>${j.kind === 'lyrics' ? 'Lyrics lookup' : 'Scan'} running</b><span>${j.total ? `${j.scanned.toLocaleString()} of ${j.total.toLocaleString()}` : 'starting'}</span></button>`)
   for (const q of h.quality.slice(0, 8)) todo.push(`<button class="home-row" data-quality="${esc(q.key)}"><b>${esc(label.get(q.key) ?? q.key)}</b><span>${plural(q.tracks, 'track')} · ${plural(q.albums, 'album')}</span></button>`)
+  const wfRow = (w: (typeof h.workflows)[number]) => {
+    const last = w.last_run
+    const running = h.workflow_running && last?.id === h.workflow_running
+    const when = running ? 'running…' : last ? `${ago(last.finished_at ?? last.started_at)}${last.dry_run ? ' · dry run' : ''}` : 'not run yet'
+    return `<div class="home-wf">
+      <div class="home-wf-top">${onOff(w)}<b>${esc(w.name)}</b><span class="ma-dim" title="${last ? esc(new Date(last.started_at * 1000).toLocaleString()) : ''}">${esc(when)}</span></div>
+      ${last && !running ? `<div class="home-wf-last">${chips(last.counts, !!last.dry_run)}
+        <button class="btn btn-link btn-sm" data-wf-report="${esc(last.id)}" title="Every album: what happened and why, with Review for each">Report</button></div>` : ''}
+      <div class="home-wf-btns">${runButtons(w, h.workflow_running)}</div>
+    </div>`
+  }
   const change = (c: ChangeLogEntry) => `<li class="${c.undone ? 'home-undone' : ''}"><span>${esc(c.summary)}</span><span class="ma-dim">${ago(c.ts)}${c.undone ? ' · undone' : ''}</span></li>`
 
   el.innerHTML = `<div class="home">
@@ -59,6 +75,10 @@ export async function renderHome(el: HTMLElement, act: HomeActions) {
         ${todo.length ? todo.join('') : '<p class="ma-dim">Nothing waiting. Quality checks that have run found nothing.</p>'}
         ${h.quality.length > 8 ? `<button class="btn btn-link btn-sm" data-quality="">All ${h.quality.length} Quality checks with findings</button>` : ''}
       </section>
+      ${h.workflows.length ? `<section class="home-card home-wfs"><h2>Last workflow runs</h2>
+        ${h.workflows.map(wfRow).join('')}
+        <button class="btn btn-link btn-sm" data-go="settings:workflows">Workflows</button>
+      </section>` : ''}
       <section class="home-card"><h2>Libraries</h2>
         ${h.libraries.length ? h.libraries.map(l => `<button class="home-row${l.active ? '' : ' home-off'}" data-library="${esc(l.path)}"><b>${l.writable ? '' : '🔒 '}${esc(l.name)}</b><span>${l.active ? plural(l.tracks, 'track') : 'off'}</span></button>`).join('')
           : '<p class="ma-dim">No library roots set: every music folder is one library.</p>'}
@@ -83,7 +103,14 @@ export async function renderHome(el: HTMLElement, act: HomeActions) {
     </nav>
   </div>`
 
-  el.onclick = (e) => {
+  el.onclick = async (e) => {
+    const wb = (e.target as HTMLElement).closest<HTMLElement>('[data-wf-report], [data-wf-enable], [data-wf-run], [data-wf-dry]')
+    if (wb) {
+      try {
+        if (await workflowAction(wb) && !wb.dataset.wfReport) act.changed()
+      } catch (err) { toast(errText(err), 'error') }
+      return
+    }
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-go], [data-quality], [data-library], [data-album]')
     if (!t) return
     if (t.dataset.quality !== undefined) return act.quality(t.dataset.quality)

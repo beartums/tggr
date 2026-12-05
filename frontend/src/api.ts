@@ -198,6 +198,7 @@ export interface AppSettings {
   scan_exclude: string[]
   auto_scan_minutes: number
   stage_changes: boolean
+  follow_changes?: boolean            // reload the lists on background changes (off by default)
   library_roots: string[]
   layout_libraries: string[]
   library_templates: Record<string, string>
@@ -476,7 +477,13 @@ export interface WfAlbum {
   outcome: 'filed' | 'tagged' | 'unchanged' | 'review' | 'skipped' | 'no_match' | 'held' | 'error' | 'waiting'
   quality?: number; reasons?: string[]; error?: string; dest?: string | null; lyrics?: number; changes?: number
   replaygain?: boolean; cover?: string
+  ids?: number[]                     // its tracks (Review filters to them)
   release?: { id: string; album: string; artist: string; date: string | null; country: string | null; tracks: number; by_disc_id: boolean }
+}
+/** GET /api/home/generation: what an open page polls to follow background changes. */
+export interface Generation {
+  gen: number; staged: number; running: string | null
+  last_run: { id: string; workflow_id: number; name: string; status: string; dry_run: boolean; finished_at: number; counts: Record<string, number> } | null
 }
 export interface WfRun {
   id: string; workflow_id: number; name: string; trigger: string; dry_run: boolean; status: string
@@ -715,7 +722,8 @@ export const api = {
     apply: (trackIds?: number[]) =>
       request<{ applied: number; folders?: number; errors: WriteError[]; missing?: number; change_id: number | null }>(
         'POST', '/api/staged/apply', { track_ids: trackIds ?? null }),
-    applyStart: () => request<{ id: string }>('POST', '/api/staged/apply/start', {}),
+    applyStart: (trackIds?: number[]) =>
+      request<{ id: string }>('POST', '/api/staged/apply/start', trackIds ? { track_ids: trackIds, dirs: [] } : {}),
     applyStatus: (id: string) => request<{
       done: number; total: number; current: string; error: string | null
       result: { applied: number; folders?: number; errors: WriteError[]; missing?: number; change_id: number | null } | null
@@ -742,7 +750,10 @@ export const api = {
     recent_albums: { directory: string; album: string | null; artist: string | null; tracks: number; cover_track_id: number }[]
     changes: ChangeLogEntry[]
     jobs: { id: string; kind: string; status: string; scanned: number; total: number }[]
+    workflows: Workflow[]; workflow_running: string | null
   }>('GET', '/api/home'),
+  /** Polled: `gen` moves whenever tracks, staged changes, History or workflows change. */
+  generation: () => request<Generation>('GET', '/api/home/generation'),
 
   fs: {
     tree: (path?: string) =>
@@ -773,6 +784,7 @@ export const api = {
       request<Workflow>(id === null ? 'POST' : 'PUT', id === null ? '/api/workflows' : `/api/workflows/${id}`, w),
     remove: (id: number) => request<{ deleted: number }>('DELETE', `/api/workflows/${id}`),
     forget: (id: number) => request<{ forgotten: number }>('POST', `/api/workflows/${id}/forget`),
+    setEnabled: (id: number, enabled: boolean) => request<Workflow>('PUT', `/api/workflows/${id}/enabled`, { enabled }),
     run: (id: number, dry_run = false, retry_seen = false) =>
       request<{ run_id: string }>('POST', `/api/workflows/${id}/run`, { dry_run, retry_seen }),
     runs: (limit = 20) => request<WfRun[]>('GET', `/api/workflows/runs?limit=${limit}`),

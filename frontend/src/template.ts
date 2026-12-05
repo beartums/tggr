@@ -13,6 +13,7 @@ export const APP_HTML = `
     <div class="topbar-actions">
       <button id="scan-status" class="scan-status" type="button" title="Scan progress — click for details" hidden></button>
       <button id="review-btn" class="btn btn-review btn-sm" title="Review staged changes, then write them to the files" hidden></button>
+      <button id="lib-changed-btn" class="btn btn-ghost btn-sm lib-changed" type="button" hidden title="Tracks changed in the background (a workflow, a scan, another tab) while you were editing. Click to reload the lists: your selection, scroll and unsaved edits stay.">Library changed — refresh</button>
       <button id="undo-btn" class="btn btn-ghost btn-icon" title="Undo last change" aria-label="Undo last change" hidden>↶</button>
       <div class="ib-wrap">
         <button id="cleanup-btn" class="btn btn-ghost btn-sm" type="button" aria-haspopup="menu" aria-expanded="false" title="Tidy tags and folders">Clean up</button>
@@ -343,6 +344,11 @@ export const APP_HTML = `
           <span>Review changes before writing</span>
         </label>
         <p class="settings-hint">Edits, organizing and lookups are held as staged changes until you write them from <strong>Review</strong>. Off: each edit is written straight away.</p>
+      </div>
+      <div class="settings-section">
+        <div class="settings-section-title">Background changes</div>
+        <div class="tog-row"><button type="button" id="setting-follow-changes" class="tog" aria-pressed="false">Follow background changes</button></div>
+        <p class="settings-hint">On: an open page reloads its track lists, sidebar and Home when a workflow, a scan or another tab changes the library (selection, scroll and unsaved edits stay; mid-edit you get a <strong>Library changed</strong> button instead). Off: they reload when you act or reload the page; the Review count and the sidebar still catch up when you come back to the window. Either way a finished workflow run shows a toast with its report.</p>
       </div>
       <div class="settings-section">
         <div class="settings-section-title">Cover Art</div>

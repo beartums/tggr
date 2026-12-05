@@ -141,30 +141,57 @@ function lineHtml(l: StagedLine, failures: Map<string, string>): string {
 const MAX_LINES = 500
 
 /** Staged changes as actions (newest first); expand one to see its changes. */
-export async function openReview(onChanged: () => Promise<void>) {
+/** Review: everything staged, or (`only`) just these tracks' changes, e.g. one album from a workflow report. */
+export async function openReview(onChanged: () => Promise<void>, only?: { ids: number[]; label: string }) {
   const m = modalShell('Review changes')
   const failures = new Map<string, string>()
   const open = new Set<string>()
+  let filter = only ? new Set(only.ids) : null
+  let opened = false
 
   const render = async () => {
     const r = await api.staged.actions()
-    const groups: { key: string; summary: string; ts?: number; lines: StagedLine[]; details: boolean; count: number; undo: boolean }[] =
+    let groups: { key: string; summary: string; ts?: number; lines: StagedLine[]; details: boolean; count: number; undo: boolean }[] =
       r.steps.map((s, i) => ({ key: `s${s.id}`, summary: s.summary, ts: s.ts, lines: s.lines,
                                details: s.details, count: s.count, undo: i === 0 }))
     if (r.other.length) groups.push({ key: 'other', summary: 'Other staged changes', lines: r.other,
                                       details: true, count: r.other.length, undo: false })
+    if (filter) {
+      // Only these tracks: their lines, under the actions that staged them. Undo
+      // and Discard of a whole action reach other tracks, so they're left out.
+      const f = filter
+      groups = groups.map(g => {
+        const lines = g.lines.filter(l => l.kind !== 'folder' && f.has(l.id))
+        return { ...g, lines, count: lines.length, undo: false, details: true }
+      }).filter(g => g.lines.length)
+      if (!opened) { groups.forEach(g => open.add(g.key)); opened = true }
+    }
     // Open anything with a failure, and a lone action.
     for (const g of groups) {
       if (g.lines.some(l => failures.has(l.kind === 'folder' ? `dir:${l.src}` : `id:${l.id}`))) open.add(g.key)
     }
     if (groups.length === 1) open.add(groups[0].key)
 
-    m.titleEl.textContent = 'Review changes'
+    m.titleEl.textContent = (filter && only ? `Review: ${only.label}` : 'Review changes')
       + (groups.length ? ` — ${groups.length} action${groups.length !== 1 ? 's' : ''}` : '')
     m.body.innerHTML = ''
     m.footer.innerHTML = ''
+    if (filter) {
+      const note = document.createElement('p')
+      note.className = 'review-hint rv-filter'
+      const n = groups.reduce((t, g) => t + g.lines.length, 0)
+      note.innerHTML = `Only this album: ${n.toLocaleString()} change${n !== 1 ? 's' : ''}. `
+      const all = document.createElement('button')
+      all.className = 'btn btn-link btn-sm'
+      all.textContent = `Show all ${r.count.toLocaleString()} staged`
+      all.title = 'Every staged change, not just this album'
+      all.addEventListener('click', () => { filter = null; void render() })
+      note.append(all)
+      m.body.append(note)
+    }
     if (!groups.length) {
-      m.body.innerHTML = '<p class="review-empty">Nothing staged. Edits wait here until you write them.</p>'
+      m.body.insertAdjacentHTML('beforeend', filter ? '<p class="review-empty">Nothing staged for this album now: written or discarded.</p>'
+        : '<p class="review-empty">Nothing staged. Edits wait here until you write them.</p>')
       const ok = document.createElement('button')
       ok.className = 'btn btn-ghost'
       ok.textContent = 'Close'
@@ -240,19 +267,22 @@ export async function openReview(onChanged: () => Promise<void>) {
       }
     })
 
+    const ids = filter ? [...filter] : undefined
     const discardAll = document.createElement('button')
     discardAll.className = 'btn btn-ghost'
-    discardAll.textContent = 'Discard all'
+    discardAll.textContent = ids ? 'Discard this album' : 'Discard all'
     discardAll.addEventListener('click', async () => {
-      if (!confirm('Discard everything staged?')) return
-      await api.staged.discard()
+      if (!confirm(ids ? 'Discard this album\'s staged changes?' : 'Discard everything staged?')) return
+      await api.staged.discard(ids, ids ? [] : undefined)
       await onChanged()
       m.close()
       toast('Discarded staged changes', 'info')
     })
     const write = document.createElement('button')
     write.className = 'btn btn-primary'
-    write.textContent = `Write all (${r.count.toLocaleString()} item${r.count !== 1 ? 's' : ''})`
+    const items = ids ? ids.length : r.count
+    write.textContent = ids ? `Write this album (${items.toLocaleString()} track${items !== 1 ? 's' : ''})`
+      : `Write all (${items.toLocaleString()} item${items !== 1 ? 's' : ''})`
     write.addEventListener('click', async () => {
       write.disabled = discardAll.disabled = true
       write.textContent = 'Writing…'
@@ -261,7 +291,7 @@ export async function openReview(onChanged: () => Promise<void>) {
       bar.innerHTML = '<div class="bg-progress"><div style="width:0%"></div></div><div class="ma-dim"></div>'
       m.footer.prepend(bar)
       try {
-        const { id } = await api.staged.applyStart()
+        const { id } = await api.staged.applyStart(ids)
         let res
         for (;;) {
           const w = await api.staged.applyStatus(id)
@@ -294,7 +324,7 @@ export async function openReview(onChanged: () => Promise<void>) {
         toast(`Write failed: ${errText(e)}`, 'error')
         await onChanged()   // whatever was written before the failure is on file now
         write.disabled = discardAll.disabled = false
-        write.textContent = 'Write all'
+        write.textContent = ids ? 'Write this album' : 'Write all'
       }
     })
     m.footer.append(discardAll, write)

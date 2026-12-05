@@ -354,6 +354,22 @@ def save(wid: int | None, name: str, enabled: bool, schedule: dict | None, steps
     return public(get(wid))
 
 
+def set_enabled(wid: int, enabled: bool) -> dict:
+    """Turn scheduled runs on or off. Turned on, due times already past don't
+    fire: the first run is the next one (as when saving)."""
+    w = get(wid)
+    if w is None:
+        raise WorkflowError("No such workflow")
+    due = last_due(w["schedule"], datetime.datetime.now()) if enabled else None
+    with db() as conn:
+        if enabled:
+            conn.execute("UPDATE workflows SET enabled = 1, last_due = ? WHERE id = ?",
+                         (due.timestamp() if due else None, wid))
+        else:
+            conn.execute("UPDATE workflows SET enabled = 0 WHERE id = ?", (wid,))
+    return next(x for x in list_all() if x["id"] == wid)
+
+
 def delete(wid: int) -> bool:
     with db() as conn:
         conn.execute("DELETE FROM workflow_seen WHERE workflow_id = ?", (wid,))
@@ -1146,8 +1162,13 @@ def report_text(run: dict, public_url: str = "") -> tuple[str, str]:
     if run.get("error"):
         lines.append(f"Error: {run['error']}")
     if public_url:
-        lines.append(f"{public_url.rstrip('/')}/#workflows")
+        lines.append(f"Report: {report_url(public_url, run['id'])}")
     return title, "\n".join(lines) or "Nothing to do."
+
+
+def report_url(public_url: str, run_id: str) -> str:
+    """The run's report in tggr (the page opens it from #run=<id>)."""
+    return f"{public_url.rstrip('/')}/#run={run_id}"
 
 
 def wants(when: str, run: dict) -> bool:
@@ -1179,6 +1200,12 @@ def send(urls_text: str, title: str, body: str) -> tuple[int, str | None]:
         return 0, "No notification targets: add some to the workflow, or default ones under Settings → Workflows"
     import apprise
     ap = apprise.Apprise()
+    # user:p@ss@host: Apprise takes part of the password for the mail server.
+    at = [u.split("://")[0] + "://…" for u in urls if "://" in u
+          and u.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].count("@") > 1]
+    if at:
+        return len(urls), (f"An @ in a user name or password must be written %40: {', '.join(at)} "
+                           "(else part of the password is taken for the server's name)")
     bad = [u.split("://")[0] + "://…" for u in urls if not ap.add(u)]
     if bad:
         return len(urls), f"Not a notification URL Apprise knows: {', '.join(bad)}"

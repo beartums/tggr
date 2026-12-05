@@ -49,6 +49,19 @@ def update_workflow(wid: int, req: Workflow):
         raise HTTPException(400, str(exc))
 
 
+class Enabled(BaseModel):
+    enabled: bool
+
+
+@router.put("/{wid}/enabled")
+def set_enabled(wid: int, req: Enabled):
+    """Scheduled runs on or off, nothing else changed (the list's toggle)."""
+    try:
+        return wf.set_enabled(wid, req.enabled)
+    except wf.WorkflowError as exc:
+        raise HTTPException(404, str(exc))
+
+
 @router.delete("/{wid}")
 def delete_workflow(wid: int):
     if not wf.delete(wid):
