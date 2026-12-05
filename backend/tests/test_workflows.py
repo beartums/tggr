@@ -111,10 +111,12 @@ def ingest(client, tmp_path, monkeypatch):
     return {"music": music, "inbox": inbox, "sent": sent}
 
 
-def _workflow(client, ingest, **notify):
-    steps = [{"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
-             {"type": "move", "enabled": True, "library": str(ingest["music"] / "Shared")},
-             {"type": "notify", "enabled": True, "when": "always", "urls": "json://wf.example/hook", **notify}]
+def _workflow(client, ingest, steps=None, **notify):
+    steps = steps or [
+        {"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
+        {"type": "match"}, {"type": "lyrics"},
+        {"type": "move", "library": str(ingest["music"] / "Shared")},
+        {"type": "notify", "when": "always", "urls": "json://wf.example/hook", **notify}]
     r = client.post("/api/workflows", json={"name": "Ingest", "schedule": {"time": "01:00", "days": [0, 1, 2, 3, 4, 5, 6]},
                                             "steps": steps})
     assert r.status_code == 200, r.text
@@ -199,17 +201,43 @@ def test_validation(client, tmp_path, monkeypatch):
     music = tmp_path / "music"
     (music / "In").mkdir(parents=True)
     monkeypatch.setattr(settings, "music_dir", music)
-    bad = client.post("/api/workflows", json={"name": "x", "steps": [{"type": "scan", "folder": "/etc"}]})
+    post = lambda steps, **kw: client.post("/api/workflows", json={"name": "x", "steps": steps, **kw})
+    scan = {"type": "scan", "folder": str(music / "In")}
+    bad = post([{"type": "scan", "folder": "/etc"}])
     assert bad.status_code == 400 and "music directory" in bad.json()["detail"]
-    steps = [{"type": "scan", "folder": str(music / "In")}, {"type": "move", "enabled": False},
-             {"type": "match", "stage_at": 0.99, "apply_at": 0.95}]
-    bad = client.post("/api/workflows", json={"name": "x", "steps": steps})
+    bad = post([scan, {"type": "match", "stage_at": 0.99, "apply_at": 0.95}])
     assert bad.status_code == 400 and "at least Stage at" in bad.json()["detail"]
-    bad = client.post("/api/workflows", json={"name": "x", "schedule": {"time": "25:00", "days": [1]},
-                                              "steps": steps[:2]})
+    bad = post([scan], schedule={"time": "25:00", "days": [1]})
     assert bad.status_code == 400
-    ok = client.post("/api/workflows", json={"name": "x", "steps": steps[:2]})
+    bad = post([{"type": "match"}])
+    assert bad.status_code == 400 and "starts with Scan" in bad.json()["detail"]
+    bad = post([scan, {"type": "notify"}, {"type": "lyrics"}])
+    assert bad.status_code == 400 and "has to come before" in bad.json()["detail"]
+    bad = post([scan, {"type": "move", "library": ""}, {"type": "move_folder", "folder": str(music / "Done")}])
+    assert bad.status_code == 400 and "Only one Move step" in bad.json()["detail"]
+    bad = post([scan, {"type": "move_folder", "folder": str(music / "In" / "done")}])
+    assert bad.status_code == 400 and "not inside the scanned folder" in bad.json()["detail"]
+    bad = post([scan, {"type": "set_tags", "tags": [{"field": "path", "value": "x"}]}])
+    assert bad.status_code == 400 and "can't set path" in bad.json()["detail"]
+    bad = post([scan, {"type": "move_folder", "folder": str(music / "Done")},
+                {"type": "set_tags", "tags": [{"field": "genre", "value": "x"}]}])
+    assert bad.status_code == 400 and "before the move" in bad.json()["detail"]
+    bad = post([scan, {"type": "frobnicate"}])
+    assert bad.status_code == 400 and "no such action" in bad.json()["detail"]
+    ok = post([scan, {"type": "filter", "formats": ["flac", "nope"]}])
     assert ok.status_code == 200 and ok.json()["schedule"] is None
+    assert ok.json()["steps"][1] == {"type": "filter", "min_tracks": 0, "formats": ["flac"], "require_tags": [],
+                                     "skip_in_library": False}
+
+
+def test_old_workflows_keep_the_steps_that_were_on():
+    old = [{"type": "scan", "folder": "/m/In", "settle_minutes": 5},
+           {"type": "match", "stage_at": 0.9, "apply_at": 0.98, "margin": 0.02, "tries": 6, "original_year": True},
+           {"type": "lyrics", "enabled": False, "prefer": "synced"},
+           {"type": "move", "enabled": True, "library": "/m/Shared"},
+           {"type": "notify", "enabled": True, "when": "always", "urls": ""}]
+    assert [s["type"] for s in wf.upgrade(old)] == ["scan", "match", "move", "notify"]
+    assert all("enabled" not in s for s in wf.upgrade(old))
 
 
 def test_notify_test_needs_a_target(client):
@@ -222,18 +250,89 @@ def test_notify_targets_are_per_workflow_and_hidden(client, tmp_path, monkeypatc
     (music / "In").mkdir(parents=True)
     monkeypatch.setattr(settings, "music_dir", music)
     client.patch("/api/config", json={"notify_urls": "json://default.example/x"})
-    steps = [{"type": "scan", "folder": str(music / "In")}, {"type": "move", "enabled": False},
-             {"type": "notify", "enabled": True, "when": "always", "urls": "json://own.example/secret"}]
+    steps = [{"type": "scan", "folder": str(music / "In")},
+             {"type": "notify", "when": "always", "urls": "json://own.example/secret"}]
     w = client.post("/api/workflows", json={"name": "x", "steps": steps}).json()
     note = next(s for s in w["steps"] if s["type"] == "notify")
     assert note["urls_set"] is True and "urls" not in note            # never sent back
     assert "secret" not in client.get("/api/workflows").text
     assert wf.targets(wf.get(w["id"])) == "json://own.example/secret"
     # Saving without urls keeps them; "" removes them and the default applies.
-    steps[2] = {"type": "notify", "enabled": True, "when": "changes"}
+    steps[1] = {"type": "notify", "when": "changes"}
     client.put(f"/api/workflows/{w['id']}", json={"name": "x", "steps": steps})
     assert wf.targets(wf.get(w["id"])) == "json://own.example/secret"
-    steps[2]["urls"] = ""
+    steps[1]["urls"] = ""
     w = client.put(f"/api/workflows/{w['id']}", json={"name": "x", "steps": steps}).json()
     assert next(s for s in w["steps"] if s["type"] == "notify")["urls_set"] is False
     assert wf.targets(wf.get(w["id"])) == "json://default.example/x"
+
+
+@needs_ffmpeg
+def test_chosen_steps_filter_set_tags_move_folder_cleanup(client, ingest):
+    done = ingest["music"] / "Done"
+    done.mkdir()
+    (ingest["inbox"] / "good" / "notes.txt").write_text("x")
+    (ingest["inbox"] / "old rip" / "Scans").mkdir(parents=True)       # no audio left in it
+    (ingest["inbox"] / "old rip" / "Scans" / "back.jpg").write_bytes(b"x")
+    steps = [{"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
+             {"type": "filter", "min_tracks": 2},
+             {"type": "set_tags", "tags": [{"field": "genre", "value": "Ingested"},
+                                           {"field": "artist", "value": "Nope"}], "only_empty": True},
+             {"type": "move_folder", "folder": str(done)},
+             {"type": "cleanup"}]
+    w = _workflow(client, ingest, steps=steps)
+    run = _run(w)
+    assert run["status"] == "done", run
+    by = {a["album"]: a for a in run["albums"]}
+    assert by["Unknown Thing"]["outcome"] == "skipped"
+    assert "1 tracks (at least 2)" in by["Unknown Thing"]["reasons"][0]
+    assert by["Good Album"]["outcome"] == by["Long Album"]["outcome"] == "filed"
+    # Folder moved as it is (names kept), genre set where empty, artist left alone.
+    t = read_tags(str(done / "good" / "01 One.mp3"))
+    assert t["genre"] == "Ingested" and t["artist"] == "Moon Band"
+    assert (done / "long" / "03 Gamma.mp3").exists()
+    # The emptied folders went to the trash; the skipped album stayed.
+    assert not (ingest["inbox"] / "good").exists() and not (ingest["inbox"] / "long").exists()
+    assert (done / "good" / "notes.txt").exists()                     # moved with its album
+    assert not (ingest["inbox"] / "old rip").exists()
+    assert (ingest["inbox"] / "nothing" / "01 x.mp3").exists()
+    assert any("emptied folder" in n for n in run["notes"])
+    assert not ingest["sent"]                 # no notify step: no report
+
+
+@needs_ffmpeg
+def test_nothing_to_change_is_unchanged(client, ingest):
+    steps = [{"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
+             {"type": "set_tags", "tags": [{"field": "artist", "value": "X"}], "only_empty": True}]
+    run = _run(_workflow(client, ingest, steps=steps))
+    assert {a["outcome"] for a in run["albums"]} == {"unchanged"} and not run["change_id"]
+
+
+def test_catalog_lists_every_action(client):
+    acts = client.get("/api/workflows").json()["actions"]
+    assert [a["type"] for a in acts][:2] == ["scan", "filter"]
+    assert {a["type"] for a in acts} == set(wf.ACTIONS)
+    assert all("fields" in a and "phase" in a for a in acts)
+
+
+@needs_ffmpeg
+def test_cover_art_for_matched_albums(client, ingest, monkeypatch):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 40), "red").save(buf, "JPEG")
+    from api import lookup
+    asked = []
+    monkeypatch.setattr(lookup, "_fetch_caa", lambda rid, size=1200: (asked.append(rid), ("image/jpeg", buf.getvalue()))[1])
+    steps = [{"type": "scan", "folder": str(ingest["inbox"]), "settle_minutes": 0},
+             {"type": "match"}, {"type": "move", "library": str(ingest["music"] / "Shared")},
+             {"type": "covers", "where": "both"}]
+    run = _run(_workflow(client, ingest, steps=steps))
+    good = next(a for a in run["albums"] if a["album"] == "Good Album")
+    assert good["outcome"] == "filed" and good["cover"] == "folder + embedded"
+    assert asked == [A_ID]                       # only the album that went through
+    dest = ingest["music"] / "Shared" / "Moon Band" / "Good Album"
+    assert (dest / "cover.jpg").exists()
+    with db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM tracks WHERE directory = ? AND has_cover = 1",
+                            (str(dest),)).fetchone()[0] == 3

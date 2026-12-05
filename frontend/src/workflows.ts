@@ -1,29 +1,32 @@
-// Settings → Workflows: saved ingest workflows (core/workflows.py), run on a
-// schedule or by hand (Run now / Dry run), the running one's progress with
-// Cancel, recent runs with each album's outcome, and where reports go
-// (Apprise URLs). One workflow is edited at a time; Save writes it.
-import { api, LibraryInfo, WfAlbum, WfRun, WfSchedule, WfStep, Workflow } from './api'
+// Settings → Workflows: saved workflows (core/workflows.py), run on a schedule
+// or by hand (Run now / Dry run), the running one's progress with Cancel,
+// recent runs with each album's outcome, and where reports go (Apprise URLs).
+// A workflow is Scan a folder + steps, each an action picked from the server's
+// catalog (its fields drawn by kind below); folder fields have a Browse picker.
+// One workflow is edited at a time; Save writes it.
+import { api, LibraryInfo, TreeEntry, WfAction, WfAlbum, WfField, WfRun, WfSchedule, WfStep, Workflow } from './api'
 import { toast } from './toast'
 import { esc } from './util'
 import { errText, shortPath } from './staged'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const OUTCOME: Record<string, { label: string; cls: string; tip: string }> = {
-  filed:    { label: 'filed', cls: 'mb-good', tip: 'Tags, lyrics and the move written' },
-  tagged:   { label: 'tagged', cls: 'mb-good', tip: 'Tags and lyrics written (moving is off)' },
+  filed:    { label: 'filed', cls: 'mb-good', tip: 'Its changes written and the album moved' },
+  tagged:   { label: 'tagged', cls: 'mb-good', tip: 'Its changes written where it is' },
+  unchanged:{ label: 'unchanged', cls: 'mb-none', tip: 'Went through every step with nothing to change' },
   review:   { label: 'to review', cls: 'mb-ok', tip: 'Tags staged: check them in Review, then write them' },
-  held:     { label: 'not moved', cls: 'mb-ok', tip: 'Tags written; the move was held (see why)' },
+  skipped:  { label: 'skipped', cls: 'mb-none', tip: "Didn't qualify for an Only albums that… step: left as it was" },
+  held:     { label: 'not moved', cls: 'mb-ok', tip: 'Changes written; the move was held (see why)' },
   no_match: { label: 'no match', cls: 'mb-none', tip: 'Nothing on MusicBrainz fit well enough: left as it was' },
   error:    { label: 'failed', cls: 'mb-bad', tip: 'Something went wrong (see why)' },
   waiting:  { label: 'still copying', cls: 'mb-none', tip: 'Changed too recently: the next run looks again' },
   seen:     { label: 'seen before', cls: 'mb-none', tip: 'Handled by an earlier run and unchanged since: skipped' },
 }
-const ORDER = ['filed', 'tagged', 'review', 'held', 'no_match', 'error', 'waiting', 'seen']
+const ORDER = ['filed', 'tagged', 'unchanged', 'review', 'held', 'skipped', 'no_match', 'error', 'waiting', 'seen']
 const STATUS_CLS: Record<string, string> = { done: 'mb-good', running: 'mb-ok', cancelled: 'mb-none', interrupted: 'mb-bad', error: 'mb-bad' }
 
 const fmtTime = (t: number | null) => t ? new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—'
 const pct = (x: unknown) => Math.round(Number(x) * 100)
-const step = (w: { steps: WfStep[] }, type: WfStep['type']) => w.steps.find(s => s.type === type)!
 
 function scheduleText(s: WfSchedule | null): string {
   if (!s) return 'By hand only'
@@ -47,6 +50,9 @@ interface State {
   running: string | null
   runs: WfRun[]
   editing: { id: number | null; name: string; enabled: boolean; schedule: WfSchedule | null; steps: WfStep[] } | null
+  actions: WfAction[]
+  picker: { i: number; key: string; path: string; dirs: TreeEntry[]; error: string } | null
+  roots: string[]                   // music folders: the picker's top
   open: Set<string>                 // runs expanded
   details: Map<string, WfRun>
   libraries: LibraryInfo[]
@@ -60,12 +66,12 @@ let timer: ReturnType<typeof setInterval> | null = null
 /** Draw the pane (and keep it fresh while a run goes). */
 export async function renderWorkflows(el: HTMLElement) {
   S ??= { el, list: [], defaults: [], running: null, runs: [], editing: null, open: new Set(), details: new Map(),
-          libraries: [], clock: '', notifySet: false, publicUrl: '' }
+          libraries: [], clock: '', notifySet: false, publicUrl: '', actions: [], picker: null, roots: [] }
   S.el = el
   try {
     const [l, runs, libs, cfg] = await Promise.all([api.workflows.list(), api.workflows.runs(), api.settings.libraries(),
                                                     api.settings.get()])
-    Object.assign(S, { list: l.workflows, defaults: l.defaults, running: l.running, runs, libraries: libs,
+    Object.assign(S, { list: l.workflows, defaults: l.defaults, actions: l.actions, running: l.running, runs, libraries: libs,
                        clock: `${l.server_time} ${l.server_tz}`, notifySet: !!cfg.secrets_set?.notify_urls,
                        publicUrl: cfg.public_url ?? '' })
   } catch (e) { el.innerHTML = `<div class="review-error">${esc(errText(e))}</div>`; return }
@@ -105,7 +111,6 @@ function draw() {
   if (s.editing) { s.el.innerHTML = editor(); return }
   const cards = s.list.map(w => {
     const last = w.last_run
-    const scan = step(w, 'scan'), move = step(w, 'move')
     return `<div class="bg-card wf-card">
       <div class="bg-card-head">
         <span><span class="wf-dot ${w.enabled ? 'on' : ''}" title="${w.enabled ? 'On: runs on its schedule' : 'Off: runs only by hand'}"></span>
@@ -117,7 +122,7 @@ function draw() {
         </span>
       </div>
       <div class="ma-dim">${esc(scheduleText(w.schedule))}${w.enabled && w.next_run ? ` · next ${esc(fmtTime(w.next_run))}` : ''}</div>
-      <div class="ma-dim">${esc(shortPath(String(scan.folder)) || String(scan.folder))} → MusicBrainz (write at ${pct(step(w, 'match').apply_at)}%)${step(w, 'lyrics').enabled ? ' → lyrics' : ''}${move.enabled ? ` → ${esc(shortPath(String(move.library)) || String(move.library))}` : ''}${step(w, 'notify').enabled ? ' → notify' : ''}</div>
+      <div class="ma-dim">${esc(summary(w.steps))}</div>
       ${last ? `<div class="wf-last">Last: ${esc(fmtTime(last.started_at))} <span class="mb-score ${STATUS_CLS[last.status] ?? ''}">${esc(last.status)}</span> ${chips(last.counts, !!last.dry_run)}</div>` : ''}
     </div>`
   }).join('')
@@ -126,7 +131,7 @@ function draw() {
     ${live ? `<div class="settings-section"><div class="settings-section-title">Running</div>${liveCard(live)}</div>` : ''}
     <div class="settings-section">
       <div class="settings-section-title">Workflows</div>
-      <p class="settings-hint">An ingest: scan a folder, match each album on MusicBrainz, then for the close matches look up lyrics, move them into a library and write it all — one History entry per run. Weaker matches are staged for Review. Schedules use the server's clock (now ${esc(s.clock)}).</p>
+      <p class="settings-hint">Scan a folder, then the steps you pick — match on MusicBrainz, lyrics, ReplayGain, set tags, move, cover art, clean up, report — for each album still going. Changes are written together at the end: one History entry per run. Schedules use the server's clock (now ${esc(s.clock)}).</p>
       ${cards || '<div class="settings-hint">None yet.</div>'}
       <button class="btn btn-ghost btn-sm" data-wf-new>New workflow</button>
     </div>
@@ -171,7 +176,8 @@ function albumLine(a: WfAlbum, dry: boolean): string {
   const o = OUTCOME[a.outcome] ?? { label: a.outcome, cls: '', tip: '' }
   const rel = a.release ? `<div class="ma-dim">MusicBrainz: ${esc(a.release.album)} · ${esc(a.release.artist)}${a.release.date ? ` · ${esc(a.release.date)}` : ''}${a.release.country ? ` · ${esc(a.release.country)}` : ''} · ${a.release.tracks} tracks${a.release.by_disc_id ? ' · by disc ID' : ''}${a.quality !== undefined ? ` · <span title="How well your tracks fit it: titles, numbers and lengths">fit ${pct(a.quality)}%</span>` : ''}</div>` : ''
   const why = [a.error, ...(a.reasons ?? [])].filter(Boolean).map(x => `<div class="pr-msg">${esc(String(x))}</div>`).join('')
-  const extra = [a.dest ? `→ ${esc(shortPath(a.dest) || a.dest)}` : '', a.lyrics ? `${a.lyrics} lyrics` : ''].filter(Boolean).join(' · ')
+  const extra = [a.dest ? `→ ${esc(shortPath(a.dest) || a.dest)}` : '', a.lyrics ? `${a.lyrics} lyrics` : '',
+                 a.replaygain ? 'ReplayGain' : '', a.cover ? `cover: ${esc(a.cover)}` : ''].filter(Boolean).join(' · ')
   return `<div class="wf-album"><span class="mb-score ${o.cls}" title="${esc((dry ? 'Would be: ' : '') + o.tip)}">${o.label}</span>
     <strong>${esc(a.artist ?? '?')} — ${esc(a.album)}</strong> <span class="ma-dim">${a.tracks} tracks · ${esc(shortPath(a.directory) || a.directory)}</span>
     ${rel}${extra ? `<div class="ma-dim">${extra}</div>` : ''}${why}</div>`
@@ -186,15 +192,119 @@ function detail(r: WfRun): string {
 
 // ─── Editor ─────────────────────────────────────────────────────────────────
 
+const act = (type: string) => S!.actions.find(a => a.type === type)
+const short = (p: unknown) => shortPath(String(p ?? '')) || String(p ?? '')
+
+/** One line for a workflow card: Ingest → MusicBrainz 98% → lyrics → Shared. */
+function summary(steps: WfStep[]): string {
+  return steps.map(s => {
+    if (s.type === 'scan') return short(s.folder)
+    if (s.type === 'match') return `MusicBrainz ${pct(s.apply_at)}%`
+    if (s.type === 'move') return short(s.library)
+    if (s.type === 'move_folder') return short(s.folder)
+    return (act(s.type)?.label ?? s.type).replace(/…$/, '').toLowerCase()
+  }).join(' → ')
+}
+
+const tog = (attr: string, on: boolean, label: string, tip: string) =>
+  `<button type="button" class="tog" ${attr} aria-pressed="${on}" title="${esc(tip)}">${esc(label)}</button>`
+
+/** A field's row: its label on the left, the control on the right. */
+const row = (label: string, control: string, hint = '') =>
+  `<div class="wf-field"><span class="wf-field-label">${esc(label)}</span><span class="wf-field-control">${control}${hint ? ` <span class="settings-hint">${esc(hint)}</span>` : ''}</span></div>`
+
+function field(s: WfStep, i: number, f: WfField): string {
+  const v = s[f.key]
+  const at = `data-wf-i="${i}" data-wf-k="${esc(f.key)}"`
+  switch (f.kind) {
+    case 'folder': {
+      const open = S!.picker && S!.picker.i === i && S!.picker.key === f.key
+      return row(f.label, `<span class="wf-folder"><input type="text" spellcheck="false" ${at} aria-label="${esc(f.label)}" value="${esc(String(v ?? ''))}" placeholder="/music/Ingest" />
+          <button type="button" class="btn btn-ghost btn-sm" data-wf-browse="${i}" data-k="${esc(f.key)}" aria-pressed="${!!open}" title="Pick a folder from the music folders">Browse…</button></span>`, f.hint)
+        + (open ? picker() : '')
+    }
+    case 'library': {
+      const libs = S!.libraries.filter(l => l.active)
+      return row(f.label, `<select ${at} aria-label="${esc(f.label)}"><option value="">Pick one…</option>
+        ${libs.map(l => `<option value="${esc(l.path)}" ${l.path === v ? 'selected' : ''} title="${esc(l.path)}">${esc(l.name)}</option>`).join('')}</select>`, f.hint)
+    }
+    case 'int':
+      return row(f.label, `<input type="number" class="wf-num" ${at} aria-label="${esc(f.label)}" min="${f.min ?? 0}" max="${f.max ?? ''}" value="${Number(v)}" />${f.unit ? ` ${esc(f.unit)}` : ''}`, f.hint)
+    case 'percent':
+      return row(f.label, `<input type="number" class="wf-num" ${at} aria-label="${esc(f.label)}" min="${Math.round((f.min ?? 0) * 100)}" max="${Math.round((f.max ?? 1) * 100)}" value="${pct(v)}" />%`, f.hint)
+    case 'bool':
+      return row('', tog(`data-wf-bool="${i}" data-k="${esc(f.key)}"`, !!v, f.label, f.tip ?? ''), f.hint)
+    case 'choice':
+      return row(f.label, `<span class="tog-row">${(f.choices as [string, string, string][]).map(([cv, label, tip]) =>
+        tog(`data-wf-choice="${i}" data-k="${esc(f.key)}" data-v="${esc(cv)}"`, v === cv, label, tip)).join('')}</span>`, f.hint)
+    case 'multi': {
+      const on = (v as string[]) ?? []
+      return row(f.label, `<span class="tog-row">${(f.choices as [string, string, string][]).map(([cv, label, tip]) =>
+        tog(`data-wf-multi="${i}" data-k="${esc(f.key)}" data-v="${esc(cv)}"`, on.includes(cv), label, tip)).join('')}</span>`, f.hint)
+    }
+    case 'tagset': {
+      const tags = (v as { field: string; value: string }[]) ?? []
+      const opts = (cur: string) => (f.choices as string[]).map(c => `<option value="${esc(c)}" ${c === cur ? 'selected' : ''}>${esc(c.replace(/_/g, ' '))}</option>`).join('')
+      const rows = tags.map((t, j) => `<span class="wf-tagrow">
+          <select data-wf-i="${i}" data-wf-k="tags" data-wf-j="${j}" data-wf-part="field" aria-label="Tag">${opts(t.field)}</select>
+          <input type="text" data-wf-i="${i}" data-wf-k="tags" data-wf-j="${j}" data-wf-part="value" aria-label="Value" value="${esc(t.value)}" placeholder="value" />
+          <button type="button" class="btn btn-ghost btn-sm" data-wf-tagdel="${i}" data-j="${j}" title="Remove this tag">✕</button></span>`).join('')
+      return row(f.label, `${rows}<button type="button" class="btn btn-ghost btn-sm" data-wf-tagadd="${i}" title="Another tag to set">Add tag</button>`, f.hint)
+    }
+    case 'urls': {
+      const set = !!s.urls_set
+      return row(f.label, `<textarea ${at} rows="2" spellcheck="false" autocomplete="off" aria-label="${esc(f.label)}" placeholder="${set ? 'Saved — type to replace' : `Empty: the default targets${S!.notifySet ? '' : ' (none set yet)'}`}">${typeof v === 'string' ? esc(v) : ''}</textarea>
+        <span class="wf-buttons">${set ? `<button type="button" class="btn btn-ghost btn-sm" data-wf-wurls-remove="${i}" title="Use the default targets instead">Remove its targets</button>` : ''}
+        <button type="button" class="btn btn-ghost btn-sm" data-wf-wurls-test="${i}" title="Send a test message where this workflow's reports would go (what you typed, else the saved targets)">Send test</button></span>`)
+    }
+  }
+  return ''
+}
+
+function picker(): string {
+  const p = S!.picker!
+  const top = !p.path || (S!.roots.includes(p.path) && S!.roots.length === 1)
+  const dirs = p.dirs.map(d => `<button type="button" class="wf-pick-dir" data-wf-go="${esc(d.path)}" title="${esc(d.path)}">
+      <span>📁 ${esc(d.name)}</span>${d.tracks ? `<span class="ma-dim">${d.tracks.toLocaleString()} tracks</span>` : ''}</button>`).join('')
+  return `<div class="wf-picker">
+    <div class="wf-pick-head">
+      <button type="button" class="btn btn-ghost btn-sm" data-wf-up ${top ? 'disabled' : ''} title="Up a folder">↑</button>
+      <code class="wf-pick-path" title="${esc(p.path)}">${esc(p.path ? short(p.path) : 'Music folders')}</code>
+      <button type="button" class="btn btn-primary btn-sm" data-wf-use ${p.path ? '' : 'disabled'} title="Put this folder in the field">Use this folder</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-wf-pick-close title="Close">✕</button>
+    </div>
+    ${p.error ? `<div class="review-error">${esc(p.error)}</div>` : ''}
+    <div class="wf-pick-list">${dirs || '<span class="ma-dim">No folders in it.</span>'}</div>
+  </div>`
+}
+
+function stepCard(s: WfStep, i: number, steps: WfStep[]): string {
+  const a = act(s.type)
+  if (!a) return `<div class="wf-step"><div class="review-error">Unknown step ${esc(s.type)}</div></div>`
+  const same = (j: number) => j > 0 && j < steps.length && act(steps[j].type)?.phase === a.phase
+  const up = i > 1 && same(i - 1), down = i > 0 && same(i + 1)
+  return `<div class="wf-step">
+    <div class="wf-step-head"><span class="wf-step-n">${i + 1}</span><strong>${esc(a.label)}</strong><span class="wf-spacer"></span>
+      ${i > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-wf-up-step="${i}" ${up ? '' : 'disabled'} title="Earlier">↑</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-wf-down-step="${i}" ${down ? '' : 'disabled'} title="Later">↓</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-wf-del-step="${i}" title="Remove this step">✕</button>` : ''}
+    </div>
+    <div class="settings-hint">${esc(a.desc)}</div>
+    ${a.fields.map(f => field(s, i, f)).join('')}
+  </div>`
+}
+
+function addMenu(steps: WfStep[]): string {
+  const used = (a: WfAction) => steps.filter(s => (act(s.type)?.group ?? s.type) === (a.group ?? a.type)).length
+  const opts = S!.actions.filter(a => a.phase > 0).map(a => {
+    const full = a.max !== null && used(a) >= a.max
+    return `<option value="${esc(a.type)}" ${full ? 'disabled' : ''} title="${esc(a.desc)}">${esc(a.label)}${full ? ' (already in it)' : ''}</option>`
+  }).join('')
+  return `<label class="wf-add"><select id="wf-add" aria-label="Add a step"><option value="">Add a step…</option>${opts}</select></label>`
+}
+
 function editor(): string {
   const e = S!.editing!
-  const g = (t: WfStep['type']) => step(e, t)
-  const scan = g('scan'), m = g('match'), ly = g('lyrics'), mv = g('move'), nt = g('notify')
-  const tog = (attr: string, on: boolean, label: string, tip: string) =>
-    `<button type="button" class="tog" ${attr} aria-pressed="${on}" title="${esc(tip)}">${label}</button>`
-  const pick = (name: string, value: string, opts: [string, string, string][]) =>
-    opts.map(([v, label, tip]) => tog(`data-wf-pick="${name}" data-v="${v}"`, value === v, label, tip)).join('')
-  const libs = S!.libraries.filter(l => l.active)
   const sched = e.schedule
   return `<div class="settings-section wf-editor">
     <div class="settings-section-title">${e.id === null ? 'New workflow' : 'Edit workflow'}</div>
@@ -207,41 +317,10 @@ function editor(): string {
     <label class="field-label">At <input id="wf-time" type="time" value="${esc(sched?.time ?? '01:00')}" ${sched ? '' : 'disabled'} />
       <span class="settings-hint">server time (now ${esc(S!.clock)})</span></label>
 
-    <div class="wf-sub">1 · Scan</div>
-    <label class="field-label">Folder <input id="wf-folder" type="text" spellcheck="false" value="${esc(String(scan.folder))}" placeholder="/music/Ingest" /></label>
-    <label class="field-label">Leave folders changed in the last <input id="wf-settle" type="number" min="0" max="1440" value="${Number(scan.settle_minutes)}" class="wf-num" /> minutes <span class="settings-hint">(still copying)</span></label>
-
-    <div class="wf-sub">2 · Match on MusicBrainz</div>
-    <label class="field-label">Stage at <input id="wf-stage" type="number" min="50" max="100" value="${pct(m.stage_at)}" class="wf-num" />%
-      <span class="settings-hint">tags staged for Review; below this the album is left alone</span></label>
-    <label class="field-label">Write at <input id="wf-apply" type="number" min="50" max="100" value="${pct(m.apply_at)}" class="wf-num" />%
-      <span class="settings-hint">and every track paired, the same track count, no close runner-up: written and moved</span></label>
-    <label class="field-label">Runner-up margin <input id="wf-margin" type="number" min="0" max="50" value="${pct(m.margin)}" class="wf-num" />%
-      <span class="settings-hint">a different album this close behind sends it to Review</span></label>
-    <label class="field-label">Releases scored per album <input id="wf-tries" type="number" min="1" max="20" value="${Number(m.tries)}" class="wf-num" />
-      <span class="settings-hint">about a second each</span></label>
-    <div class="tog-row">${tog('data-wf-flag="original_year"', !!m.original_year, 'Original year', "The album's first release year, not this edition's")}</div>
-
-    <div class="wf-sub">3 · Lyrics</div>
-    <div class="tog-row">${tog('data-wf-flag="lyrics"', !!ly.enabled, 'Look up lyrics', 'LRCLIB, for the albums being written')}
-      ${pick('prefer', String(ly.prefer), [['synced', 'Prefer synced', 'Timed lyrics when there are any'], ['plain', 'Prefer plain', 'Plain text even when timed exist']])}</div>
-
-    <div class="wf-sub">4 · Move</div>
-    <div class="tog-row">${tog('data-wf-flag="move"', !!mv.enabled, 'Move into a library', "Where the library's layout puts each file")}</div>
-    <label class="field-label">Library <select id="wf-library" ${mv.enabled ? '' : 'disabled'}>
-      <option value="">Pick one…</option>
-      ${libs.map(l => `<option value="${esc(l.path)}" ${l.path === mv.library ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
-    </select></label>
-
-    <div class="wf-sub">5 · Notify</div>
-    <div class="tog-row">${tog('data-wf-flag="notify"', !!nt.enabled, 'Send a report', "To this workflow's targets, else the default ones")}
-      ${pick('when', String(nt.when), [['always', 'Every run', 'Even when there was nothing new'], ['changes', 'When something changed', 'Something filed, staged or failed'], ['problems', 'Only problems', 'Something to review, unmatched, held or failed']])}</div>
-    <label class="field-label">This workflow's targets
-      <textarea id="wf-wurls" rows="2" spellcheck="false" autocomplete="off" placeholder="${nt.urls_set ? 'Saved — type to replace' : `Empty: the default targets${S!.notifySet ? '' : ' (none set yet)'}`}">${typeof nt.urls === 'string' ? esc(nt.urls) : ''}</textarea></label>
-    <div class="wf-buttons">
-      ${nt.urls_set ? '<button type="button" class="btn btn-ghost btn-sm" data-wf-wurls-remove title="Use the default targets instead">Remove its targets</button>' : ''}
-      <button type="button" class="btn btn-ghost btn-sm" data-wf-wurls-test title="Send a test message where this workflow's reports would go (what you typed, else the saved targets)">Send test</button>
-    </div>
+    <div class="wf-sub">Steps</div>
+    <p class="settings-hint">Each step works on the albums still going. Everything up to the moves is staged and written together; cover art and clean-up come after, the report last.</p>
+    ${e.steps.map((s, i) => stepCard(s, i, e.steps)).join('')}
+    ${addMenu(e.steps)}
 
     <div class="wf-buttons">
       <button class="btn btn-primary btn-sm" data-wf-save>Save</button>
@@ -259,24 +338,147 @@ function readForm() {
   const v = (id: string) => (s.el.querySelector<HTMLInputElement>(`#${id}`)?.value ?? '')
   e.name = v('wf-name')
   if (e.schedule) e.schedule.time = v('wf-time') || '01:00'
-  Object.assign(step(e, 'scan'), { folder: v('wf-folder').trim(), settle_minutes: Number(v('wf-settle')) || 0 })
-  Object.assign(step(e, 'match'), { stage_at: Number(v('wf-stage')) / 100, apply_at: Number(v('wf-apply')) / 100,
-                                    margin: Number(v('wf-margin')) / 100, tries: Number(v('wf-tries')) || 6 })
-  step(e, 'move').library = v('wf-library')
-  // Targets: sent only when typed (replace) or removed (""); left out, the saved ones stay.
-  const typed = v('wf-wurls').trim(), nt = step(e, 'notify')
-  if (typed) nt.urls = typed
-  else if (nt.urls !== '') delete nt.urls
+  s.el.querySelectorAll<HTMLInputElement>('[data-wf-i]').forEach(inp => {
+    const i = Number(inp.dataset.wfI), k = inp.dataset.wfK!, st = e.steps[i]
+    const f = act(st.type)?.fields.find(x => x.key === k)
+    if (!f) return
+    if (f.kind === 'tagset') {
+      const tags = st.tags as { field: string; value: string }[]
+      const t = tags[Number(inp.dataset.wfJ)]
+      if (t) t[inp.dataset.wfPart as 'field' | 'value'] = inp.value
+    } else if (f.kind === 'int') st[k] = Number(inp.value) || 0
+    else if (f.kind === 'percent') st[k] = Number(inp.value) / 100
+    else if (f.kind === 'urls') {
+      // Targets: sent only when typed (replace) or removed (""); left out, the saved ones stay.
+      if (inp.value.trim()) st[k] = inp.value.trim()
+      else if (st[k] !== '') delete st[k]
+    } else st[k] = inp.value.trim()
+  })
+}
+
+function defaults(a: WfAction): WfStep {
+  const s: WfStep = { type: a.type }
+  for (const f of a.fields) s[f.key] = JSON.parse(JSON.stringify(f.default))
+  return s
 }
 
 function startEdit(w: Workflow | null) {
   const s = S!
   const base = w ?? { id: null, name: 'Ingest', enabled: true, schedule: { time: '01:00', days: [0, 1, 2, 3, 4, 5, 6] }, steps: s.defaults }
   s.editing = JSON.parse(JSON.stringify({ id: base.id, name: base.name, enabled: base.enabled, schedule: base.schedule, steps: base.steps }))
+  s.picker = null
   draw()
 }
 
+async function openPicker(i: number, key: string, path: string) {
+  const s = S!
+  if (!s.roots.length) {
+    const top = await api.fs.tree()
+    s.roots = top.path ? [top.path] : top.dirs.map(d => d.path)
+  }
+  s.picker = { i, key, path: '', dirs: [], error: '' }
+  await goTo(path)
+}
+
+async function goTo(path: string) {
+  const p = S!.picker!
+  try {
+    const r = await api.fs.tree(path || undefined)
+    Object.assign(p, { path: r.path, dirs: r.dirs, error: '' })
+  } catch (err) {
+    if (path) { await goTo(''); p.error = `${short(path)}: ${errText(err)}`; return }
+    p.error = errText(err)
+  }
+}
+
+function parentOf(path: string): string {
+  if (S!.roots.includes(path)) return ''
+  const up = path.replace(/\/+$/, '').replace(/\/[^/]*$/, '')
+  return up || ''
+}
+
+/** Editor clicks; true when handled. */
+async function editClick(b: HTMLElement): Promise<boolean> {
+  const s = S!, e = s.editing!, d = b.dataset
+  const n = (x?: string) => Number(x)
+  readForm()
+  if (d.wfFlag === 'enabled') e.enabled = !e.enabled
+  else if (d.wfFlag === 'manual') e.schedule = e.schedule ? null : { time: '01:00', days: [0, 1, 2, 3, 4, 5, 6] }
+  else if (d.wfDay) {
+    const day = n(d.wfDay)
+    e.schedule ??= { time: '01:00', days: [] }
+    e.schedule.days = e.schedule.days.includes(day) ? e.schedule.days.filter(x => x !== day) : [...e.schedule.days, day].sort()
+    if (!e.schedule.days.length) e.schedule = null
+  }
+  else if (d.wfBool) { const st = e.steps[n(d.wfBool)]; st[d.k!] = !st[d.k!] }
+  else if (d.wfChoice) e.steps[n(d.wfChoice)][d.k!] = d.v
+  else if (d.wfMulti) {
+    const st = e.steps[n(d.wfMulti)], cur = (st[d.k!] as string[]) ?? []
+    st[d.k!] = cur.includes(d.v!) ? cur.filter(x => x !== d.v) : [...cur, d.v!]
+  }
+  else if (d.wfTagadd) {
+    const st = e.steps[n(d.wfTagadd)], f = act(st.type)!.fields.find(x => x.kind === 'tagset')!
+    const tags = (st.tags as { field: string; value: string }[]) ?? (st.tags = [])
+    tags.push({ field: (f.choices as string[])[0], value: '' })
+  }
+  else if (d.wfTagdel) (e.steps[n(d.wfTagdel)].tags as unknown[]).splice(n(d.j), 1)
+  else if (d.wfUpStep || d.wfDownStep) {
+    const i = n(d.wfUpStep ?? d.wfDownStep), j = d.wfUpStep ? i - 1 : i + 1;
+    [e.steps[i], e.steps[j]] = [e.steps[j], e.steps[i]]
+    s.picker = null
+  }
+  else if (d.wfDelStep) { e.steps.splice(n(d.wfDelStep), 1); s.picker = null }
+  else if (d.wfBrowse) {
+    const i = n(d.wfBrowse)
+    if (s.picker && s.picker.i === i && s.picker.key === d.k) s.picker = null
+    else await openPicker(i, d.k!, String(e.steps[i][d.k!] ?? ''))
+  }
+  else if (d.wfGo !== undefined) await goTo(d.wfGo)
+  else if (d.wfUp !== undefined && s.picker) await goTo(parentOf(s.picker.path))
+  else if (d.wfUse !== undefined && s.picker) { e.steps[s.picker.i][s.picker.key] = s.picker.path; s.picker = null }
+  else if (d.wfPickClose !== undefined) s.picker = null
+  else if (d.wfWurlsRemove) { const st = e.steps[n(d.wfWurlsRemove)]; st.urls = ''; st.urls_set = false }
+  else if (d.wfWurlsTest) {
+    const typed = e.steps[n(d.wfWurlsTest)].urls
+    const urls = typeof typed === 'string' && typed ? typed : undefined
+    const r = e.id !== null ? await api.workflows.testWorkflowNotify(e.id, urls) : await api.workflows.testNotify(urls)
+    toast(`Test sent to ${r.sent} target${r.sent !== 1 ? 's' : ''}`, 'success')
+    return true
+  }
+  else if (d.wfSave !== undefined) {
+    const saved = await api.workflows.save(e.id, { name: e.name, enabled: e.enabled, schedule: e.schedule, steps: e.steps })
+    toast(`Saved “${saved.name}”`, 'success')
+    s.editing = null
+    await renderWorkflows(s.el)
+    return true
+  } else if (d.wfForget !== undefined && e.id !== null) {
+    const r = await api.workflows.forget(e.id)
+    toast(`The next run looks at ${r.forgotten} handled folder${r.forgotten !== 1 ? 's' : ''} again`, 'info')
+    return true
+  } else if (d.wfDelete !== undefined && e.id !== null) {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Delete — sure?'; return true }
+    await api.workflows.remove(e.id)
+    toast(`Deleted “${e.name}” (its past runs stay listed)`, 'success')
+    s.editing = null
+    await renderWorkflows(s.el)
+    return true
+  } else return false
+  draw()
+  return true
+}
+
 export function wireWorkflows(el: HTMLElement) {
+  el.addEventListener('change', (ev) => {
+    const t = ev.target as HTMLSelectElement
+    if (t.id !== 'wf-add' || !S?.editing || !t.value) return
+    readForm()
+    const a = act(t.value)!, steps = S.editing.steps
+    // After the last step of the same or an earlier phase.
+    let at = steps.length
+    while (at > 1 && (act(steps[at - 1].type)?.phase ?? 0) > a.phase) at--
+    steps.splice(at, 0, defaults(a))
+    draw()
+  })
   el.addEventListener('click', async (ev) => {
     const t = (ev.target as HTMLElement)
     const s = S
@@ -287,7 +489,7 @@ export function wireWorkflows(el: HTMLElement) {
     try {
       if (d.wfNew !== undefined) startEdit(null)
       else if (d.wfEdit) startEdit(s.list.find(w => w.id === Number(d.wfEdit)) ?? null)
-      else if (d.wfClose !== undefined) { s.editing = null; draw() }
+      else if (d.wfClose !== undefined) { s.editing = null; s.picker = null; draw() }
       else if (d.wfRun || d.wfDry) {
         const id = Number(d.wfRun ?? d.wfDry), dry = !!d.wfDry
         const { run_id } = await api.workflows.run(id, dry)
@@ -308,46 +510,7 @@ export function wireWorkflows(el: HTMLElement) {
         }
         draw()
       } else if (s.editing) {
-        const e = s.editing
-        if (d.wfFlag || d.wfDay || d.wfPick || d.wfWurlsRemove !== undefined || d.wfWurlsTest !== undefined) readForm()
-        if (d.wfFlag === 'enabled') e.enabled = !e.enabled
-        else if (d.wfFlag === 'manual') e.schedule = e.schedule ? null : { time: '01:00', days: [0, 1, 2, 3, 4, 5, 6] }
-        else if (d.wfWurlsRemove !== undefined) { step(e, 'notify').urls = ''; step(e, 'notify').urls_set = false }
-        else if (d.wfWurlsTest !== undefined) {
-          const typed = step(e, 'notify').urls
-          const urls = typeof typed === 'string' && typed ? typed : undefined
-          const r = e.id !== null ? await api.workflows.testWorkflowNotify(e.id, urls) : await api.workflows.testNotify(urls)
-          toast(`Test sent to ${r.sent} target${r.sent !== 1 ? 's' : ''}`, 'success')
-          return
-        }
-        else if (d.wfFlag === 'original_year') step(e, 'match').original_year = !step(e, 'match').original_year
-        else if (d.wfFlag === 'lyrics' || d.wfFlag === 'move' || d.wfFlag === 'notify') step(e, d.wfFlag).enabled = !step(e, d.wfFlag).enabled
-        else if (d.wfDay) {
-          const day = Number(d.wfDay)
-          e.schedule ??= { time: '01:00', days: [] }
-          e.schedule.days = e.schedule.days.includes(day) ? e.schedule.days.filter(x => x !== day) : [...e.schedule.days, day].sort()
-          if (!e.schedule.days.length) e.schedule = null
-        } else if (d.wfPick) step(e, d.wfPick === 'prefer' ? 'lyrics' : 'notify')[d.wfPick] = d.v
-        else if (d.wfSave !== undefined) {
-          readForm()
-          const saved = await api.workflows.save(e.id, { name: e.name, enabled: e.enabled, schedule: e.schedule, steps: e.steps })
-          toast(`Saved “${saved.name}”`, 'success')
-          s.editing = null
-          await renderWorkflows(el)
-          return
-        } else if (d.wfForget !== undefined && e.id !== null) {
-          const r = await api.workflows.forget(e.id)
-          toast(`The next run looks at ${r.forgotten} handled folder${r.forgotten !== 1 ? 's' : ''} again`, 'info')
-          return
-        } else if (d.wfDelete !== undefined && e.id !== null) {
-          if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Delete — sure?'; return }
-          await api.workflows.remove(e.id)
-          toast(`Deleted “${e.name}” (its past runs stay listed)`, 'success')
-          s.editing = null
-          await renderWorkflows(el)
-          return
-        } else return
-        draw()
+        await editClick(b)
       } else if (d.wfNotifySave !== undefined || d.wfNotifyRemove !== undefined) {
         const urls = (el.querySelector<HTMLTextAreaElement>('#wf-urls')?.value ?? '').trim()
         const publicUrl = (el.querySelector<HTMLInputElement>('#wf-public')?.value ?? '').trim()

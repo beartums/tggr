@@ -29,6 +29,7 @@ def list_workflows():
     now = datetime.datetime.now().astimezone()
     # Schedules run on the server's clock: say what it is.
     return {"workflows": wf.list_all(), "running": wf.running(), "defaults": wf.DEFAULT_STEPS,
+            "actions": wf.catalog(),
             "server_time": now.strftime("%H:%M"), "server_tz": now.tzname()}
 
 
