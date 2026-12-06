@@ -4530,15 +4530,18 @@ const INTEG_CARDS = ['lidarr', 'navidrome', 'music_assistant', 'aurral']
 /** Each tool card's pill from the saved settings (a Test then says Connected or Failed). */
 function showCardPills(s: AppSettings, status: { fpcalc_installed?: boolean; acoustid_configured: boolean }, rg: { available: boolean }) {
   const has = (k: string) => !!(s as unknown as Record<string, unknown>)[k]
+  // Keys and tokens are never sent back (blank in the settings), only whether
+  // they are set: ask secrets_set, not the value.
+  const secret = (k: string) => s.secrets_set?.[k] === true || has(k)
   const set = (key: string, on: boolean) => setPill(paneSettings, key, on ? 'ok' : 'off', on ? 'Set up' : 'Not set up')
-  set('lidarr', has('lidarr_url') && has('lidarr_api_key'))
+  set('lidarr', has('lidarr_url') && secret('lidarr_api_key'))
   set('navidrome', has('navidrome_url') && has('navidrome_user'))
-  set('music_assistant', has('ma_url') && has('ma_token'))
-  set('aurral', has('aurral_url') && s.secrets_set?.aurral_key === true)
-  set('discogs', has('discogs_token'))
+  set('music_assistant', has('ma_url') && secret('ma_token'))
+  set('aurral', has('aurral_url') && secret('aurral_key'))
+  set('discogs', secret('discogs_token'))
   if (status.fpcalc_installed === false) setPill(paneSettings, 'acoustid', 'warn', 'Tool missing')
   else set('acoustid', status.acoustid_configured)
-  setPill(paneSettings, 'lrclib', 'ok', has('lrclib_api_key') ? 'Key set' : 'Works without a key')
+  setPill(paneSettings, 'lrclib', 'ok', secret('lrclib_api_key') ? 'Key set' : 'Works without a key')
   setPill(paneSettings, 'replaygain', rg.available ? 'ok' : 'warn', rg.available ? 'Ready' : 'Tool missing')
 }
 
