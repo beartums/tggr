@@ -4239,6 +4239,7 @@ const integInputs = {
   navidrome_url:  document.getElementById('setting-navidrome-url') as HTMLInputElement,
   navidrome_user: document.getElementById('setting-navidrome-user') as HTMLInputElement,
   ma_url:         document.getElementById('setting-ma-url') as HTMLInputElement,
+  aurral_url:     document.getElementById('setting-aurral-url') as HTMLInputElement,
 }
 const maProvidersInput = document.getElementById('setting-ma-providers') as HTMLInputElement
 const navidromeFoldersInput = document.getElementById('setting-navidrome-folders') as HTMLTextAreaElement
@@ -4524,7 +4525,7 @@ librariesListEl.addEventListener('change', async (e) => {
   }
 })
 
-const INTEG_CARDS = ['lidarr', 'navidrome', 'music_assistant']
+const INTEG_CARDS = ['lidarr', 'navidrome', 'music_assistant', 'aurral']
 
 /** Each tool card's pill from the saved settings (a Test then says Connected or Failed). */
 function showCardPills(s: AppSettings, status: { fpcalc_installed?: boolean; acoustid_configured: boolean }, rg: { available: boolean }) {
@@ -4533,6 +4534,7 @@ function showCardPills(s: AppSettings, status: { fpcalc_installed?: boolean; aco
   set('lidarr', has('lidarr_url') && has('lidarr_api_key'))
   set('navidrome', has('navidrome_url') && has('navidrome_user'))
   set('music_assistant', has('ma_url') && has('ma_token'))
+  set('aurral', has('aurral_url') && s.secrets_set?.aurral_key === true)
   set('discogs', has('discogs_token'))
   if (status.fpcalc_installed === false) setPill(paneSettings, 'acoustid', 'warn', 'Tool missing')
   else set('acoustid', status.acoustid_configured)

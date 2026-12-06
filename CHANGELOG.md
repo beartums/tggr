@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Aurral** (Settings → Integrations): tggr asks Aurral for a quick library
+  scan after it changes files, batched with the Navidrome and Music Assistant
+  rescans. Aurral's folder watch can't see changes made over NFS from another
+  machine, so its library went stale. URL plus its API key (Aurral → Settings
+  → General), with Test and the last rescan shown.
 - **The Review button can't go stale.** Every track or album list load also
   refreshes it, and so does coming back to the window: tracks staged by a
   workflow (yellow) no longer show with the button hidden at an old count.

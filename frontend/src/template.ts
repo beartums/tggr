@@ -299,8 +299,19 @@ export const APP_HTML = `
         <div class="settings-hint" data-rescan-status="music_assistant"></div>
       </div>
       <div class="settings-section">
+        <div class="settings-section-title">Aurral</div>
+        <p class="settings-hint">Optional. Aurral's folder watch can't see files tggr changes on a network share, so tggr asks it for a quick scan (every library root, only changed files re-read) when the rescan settings below say. API key: Aurral → Settings → General.</p>
+        <label class="field-label">URL
+          <input id="setting-aurral-url" data-integ-url type="text" spellcheck="false" placeholder="http://aurral:3001" /></label>
+        <label class="field-label">API key
+          <span class="secret-row"><input id="setting-aurral-key" data-secret="aurral_key" type="password" autocomplete="off" placeholder="Paste Aurral's API key…" data-placeholder="Paste Aurral's API key…" /><button type="button" class="btn btn-ghost btn-sm" data-secret-remove hidden>Remove</button><button type="button" class="btn btn-ghost btn-sm" data-source-test="aurral" title="Check the connection (what you typed, else the saved values)">Test</button></span>
+        </label>
+        <div class="source-test-result" data-test-result="aurral" hidden></div>
+        <div class="settings-hint" data-rescan-status="aurral"></div>
+      </div>
+      <div class="settings-section">
         <div class="settings-section-title">Player rescans</div>
-        <p class="settings-hint">When Navidrome and Music Assistant are asked to rescan after tggr changes files (tags, moves, covers, ReplayGain). A big write is always one rescan.</p>
+        <p class="settings-hint">When Navidrome, Music Assistant and Aurral are asked to rescan after tggr changes files (tags, moves, covers, ReplayGain). A big write is always one rescan.</p>
         <label class="field-label">Rescan
           <select id="setting-rescan-mode">
             <option value="quiet">After the last change — each change restarts the wait</option>
@@ -310,7 +321,7 @@ export const APP_HTML = `
         <label class="field-label" id="rescan-wait-wrap">Wait
           <span class="secret-row"><input id="setting-rescan-wait" type="number" min="1" max="1440" step="1" /> <span id="rescan-wait-unit">minutes</span></span></label>
         <div id="rescan-pending" class="settings-hint"></div>
-        <button type="button" id="rescan-now" class="btn btn-ghost btn-sm" title="Ask Navidrome and Music Assistant to rescan now (saved settings)">Rescan now</button>
+        <button type="button" id="rescan-now" class="btn btn-ghost btn-sm" title="Ask Navidrome, Music Assistant and Aurral to rescan now (saved settings)">Rescan now</button>
       </div>
       </div>
       <div class="settings-sect" data-sect="search" hidden>

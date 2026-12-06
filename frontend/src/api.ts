@@ -242,6 +242,8 @@ export interface AppSettings {
   navidrome_password: string
   ma_url: string
   ma_token: string
+  aurral_url: string
+  aurral_key: string
   ma_providers: string[]
   navidrome_folders: Record<string, string>
   ma_folders: Record<string, string>
