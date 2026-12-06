@@ -106,12 +106,14 @@ class AppSettings(BaseModel):
     ma_url: str = ""
     ma_token: str = ""                 # long-lived token of an admin (music/sync needs library.manage)
     ma_providers: list[str] = []       # provider instance ids to sync; [] = all
+    aurral_url: str = ""
+    aurral_key: str = ""               # Aurral → Settings → General → API key
     # Rescan just what changed (core/integrations.py). tggr folder ->
     # Navidrome "libraryID:folder in it" ("1:" = library 1's root) / MA provider instance id.
     # Empty, or a change outside them: Navidrome scans everything, MA syncs ma_providers.
     navidrome_folders: dict[str, str] = {}
     ma_folders: dict[str, str] = {}
-    # When Navidrome/MA rescan after tggr changes files (core/integrations.py):
+    # When Navidrome/MA/Aurral rescan after tggr changes files (core/integrations.py):
     # off | delay (N s after the first change) | quiet (N min after the last change).
     rescan_mode: str = "quiet"
     rescan_delay_seconds: int = 30
@@ -306,6 +308,11 @@ def test_source(source: str, req: SourceTest):
         if not (url and token):
             return {"ok": False, "message": "Music Assistant needs a URL and a token"}
         return integrations.test_ma(url, token)
+    if source == "aurral":
+        url, key = typed(req.url, s.aurral_url), req.value.strip() or s.aurral_key
+        if not (url and key):
+            return {"ok": False, "message": "Aurral needs a URL and an API key"}
+        return integrations.test_aurral(url, key)
     raise HTTPException(404, "Unknown source")
 
 
@@ -324,7 +331,7 @@ def lidarr_naming():
 
 @router.post("/rescan")
 def rescan_players():
-    """Ask Navidrome / Music Assistant to rescan now (normally automatic after writes)."""
+    """Ask Navidrome / Music Assistant / Aurral to rescan now (normally automatic after writes)."""
     from core import integrations
     integrations.cancel_pending()          # this one covers whatever was waiting
     return integrations.rescan_now()

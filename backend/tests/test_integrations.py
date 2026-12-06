@@ -1,4 +1,4 @@
-"""Lidarr / Navidrome / Music Assistant integrations, with the HTTP side faked."""
+"""Lidarr / Navidrome / Music Assistant / Aurral integrations, with the HTTP side faked."""
 import hashlib
 import time
 import urllib.parse
@@ -12,7 +12,7 @@ def fake(monkeypatch, routes):
 
     def _request(url, *, headers=None, body=None, timeout=15):
         calls.append({"url": url, "headers": headers or {}, "body": body})
-        key = body["command"] if body else urllib.parse.urlparse(url).path
+        key = body["command"] if body and "command" in body else urllib.parse.urlparse(url).path
         for k, v in routes.items():
             if k in key:
                 return v(url, body) if callable(v) else v
@@ -186,3 +186,72 @@ def test_changed_collects_folders(monkeypatch, tmp_path):
     integrations.changed(tmp_path / "a", tmp_path / "b" / "new")
     time.sleep(0.2)
     assert got == [{str(tmp_path / "a"), str(tmp_path / "b")}]
+
+
+def test_aurral_rescan_queued_or_nothing_to_do(monkeypatch):
+    calls = fake(monkeypatch, {"/library/refresh": (202, {"queued": True, "jobId": "j1", "status": {}})})
+    assert integrations.rescan_aurral("http://aurral:3001/", "k") == "quick scan queued"
+    c = calls[0]
+    assert c["url"] == "http://aurral:3001/api/library/refresh" and c["headers"]["x-api-key"] == "k"
+    assert c["body"] == {"mode": "quick"}
+    fake(monkeypatch, {"/library/refresh": (404, {"error": "No files to rescan"})})
+    assert integrations.rescan_aurral("http://a", "k") == "nothing to rescan"
+
+
+def test_aurral_bad_key(monkeypatch):
+    fake(monkeypatch, {"/library/refresh": (401, {"error": "Unauthorized"})})
+    r = integrations.test_aurral("http://a", "bad")
+    assert not r["ok"] and "not authorized" in r["message"]
+    try:
+        integrations.rescan_aurral("http://a", "bad")
+        raise AssertionError("expected ValueError")
+    except ValueError as exc:
+        assert "not authorized" in str(exc)
+
+
+def test_aurral_test_is_a_get(monkeypatch):
+    calls = fake(monkeypatch, {"/library/refresh": (200, {"jobId": None, "status": None})})
+    r = integrations.test_aurral("http://a", "k")
+    assert r["ok"] and calls[0]["body"] is None and calls[0]["headers"]["x-api-key"] == "k"
+
+
+def test_rescan_now_includes_aurral_and_records_failure(client, monkeypatch):
+    client.patch("/api/config", json={
+        "navidrome_url": "http://nd", "navidrome_user": "me", "navidrome_password": "pw",
+        "aurral_url": "http://aurral", "aurral_key": "k"})
+    calls = fake(monkeypatch, {
+        "/rest/startScan": (200, {"subsonic-response": {"status": "ok"}}),
+        "/library/refresh": (401, {}),
+    })
+    out = integrations.rescan_now({"/music/x"})      # one batched rescan asks every app
+    assert out["navidrome"]["ok"] and not out["aurral"]["ok"] and "not authorized" in out["aurral"]["message"]
+    assert any("/api/library/refresh" in c["url"] for c in calls)
+    s = client.get("/api/config").json()
+    assert s["aurral_key"] == "" and s["secrets_set"]["aurral_key"] and s["rescans"]["aurral"]["ok"] is False
+
+
+def test_rescan_now_skips_aurral_without_url_or_key(client, monkeypatch):
+    client.patch("/api/config", json={"aurral_url": "http://aurral", "aurral_key": ""})
+    integrations.last.pop("aurral", None)
+    calls = fake(monkeypatch, {})
+    out = integrations.rescan_now()
+    assert "aurral" not in out and calls == []
+    client.patch("/api/config", json={"aurral_url": "", "aurral_key": "k"})
+    assert "aurral" not in integrations.rescan_now() and calls == []
+
+
+def test_aurral_source_test_needs_settings(client):
+    r = client.post("/api/config/test/aurral", json={"value": ""}).json()
+    assert not r["ok"] and "URL" in r["message"]
+
+
+def test_changes_batch_into_one_aurral_rescan_with_the_others(client, monkeypatch, tmp_path):
+    client.patch("/api/config", json={
+        "ma_url": "http://ma", "ma_token": "tok", "aurral_url": "http://aurral", "aurral_key": "k"})
+    monkeypatch.setattr(integrations, "_timing", lambda: ("quiet", 0.05))
+    calls = fake(monkeypatch, {"music/sync": (200, None), "/library/refresh": (202, {"queued": True})})
+    for n in range(5):
+        integrations.changed(tmp_path / f"{n}.flac")
+    time.sleep(0.25)
+    assert [c["url"] for c in calls] == ["http://ma/api", "http://aurral/api/library/refresh"]
+    assert integrations.last["aurral"] == {**integrations.last["aurral"], "ok": True, "message": "quick scan queued"}

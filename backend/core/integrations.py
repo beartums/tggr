@@ -7,13 +7,16 @@ optional:
 - Navidrome: Subsonic startScan after files change (needs an admin user).
 - Music Assistant: POST /api {"command": "music/sync"} after files change
   (a long-lived token of an admin user; providers = instance ids, blank = all).
+- Aurral: POST /api/library/refresh {"mode": "quick"} after files change (its
+  API key, Settings → General). Its folder watch can't see changes tggr makes
+  over NFS; a quick scan walks every library root and re-reads changed files.
 
 Every write calls changed(); when the rescan fires is a setting (rescan_mode):
 "off"; "delay" = rescan_delay_seconds after the first change, however many
 follow (they ride along); "quiet" = rescan_quiet_minutes after the LAST change,
 each change restarting the wait. Either way a 500-track write is one rescan.
 Checked against upstream source 2026-11-14 (Lidarr develop, Navidrome master,
-Music Assistant stable).
+Music Assistant stable); Aurral against v3.2.0.
 """
 from __future__ import annotations
 
@@ -259,6 +262,30 @@ def rescan_ma(url: str, token: str, providers: list[str]) -> str:
     return "sync started" + (f" ({', '.join(providers)})" if providers else "")
 
 
+# ── Aurral ─────────────────────────────────────────────────────────────────
+
+def _aurral(url: str, key: str, body: dict | None = None) -> tuple[int, object]:
+    return _request(f"{_base(url)}/api/library/refresh", headers={"x-api-key": key}, body=body)
+
+
+def test_aurral(url: str, key: str) -> dict:
+    status, body = _aurral(url, key)
+    if status != 200:
+        return {"ok": False, "message": _why("Aurral", status, body)}
+    busy = isinstance(body, dict) and body.get("jobId") is not None
+    return {"ok": True, "message": "Aurral: key accepted" + ("; a library scan is queued" if busy else "")}
+
+
+def rescan_aurral(url: str, key: str) -> str:
+    """A quick scan of every library root (Aurral can't scan just one folder)."""
+    status, body = _aurral(url, key, {"mode": "quick"})
+    if status == 404 and isinstance(body, dict) and body.get("error") == "No files to rescan":
+        return "nothing to rescan"
+    if status != 202:
+        raise ValueError(_why("Aurral", status, body))
+    return "quick scan queued"
+
+
 def _why(app: str, status: int, body) -> str:
     if status == 0:
         return f"{app}: can't connect ({(body or {}).get('error', '?')})"
@@ -358,6 +385,8 @@ def rescan_now(dirs: set[str] | None = None) -> dict:
     if s.ma_url and s.ma_token:
         providers = ma_providers_for(dirs, s.ma_folders, s.ma_providers)
         jobs.append(("music_assistant", lambda: rescan_ma(s.ma_url, s.ma_token, providers)))
+    if s.aurral_url and s.aurral_key:
+        jobs.append(("aurral", lambda: rescan_aurral(s.aurral_url, s.aurral_key)))
     for name, fn in jobs:
         try:
             last[name] = {"at": time.time(), "ok": True, "message": fn()}
