@@ -681,7 +681,12 @@ def config_disk():
     (on the music share now, so not part of `used` unless it's the old trash)."""
     from core import trash
     total, used, free = shutil.disk_usage(settings.config_dir)
-    db = sum(f.stat().st_size for f in settings.config_dir.glob("library.db*") if f.is_file())
+    def size(f):
+        try:                 # SQLite can drop -wal/-shm between the listing and the stat
+            return f.stat().st_size if f.is_file() else 0
+        except FileNotFoundError:
+            return 0
+    db = sum(size(f) for f in settings.config_dir.glob("library.db*"))
     legacy = trash.legacy_dir()
     lb = sum(f.stat().st_size for f in legacy.rglob("*") if f.is_file()) if legacy.is_dir() else 0
     return {"total": total, "used": used, "free": free, "trash_bytes": trash.total_bytes(),
