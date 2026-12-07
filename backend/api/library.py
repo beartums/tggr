@@ -488,21 +488,17 @@ def list_duplicates(limit: int = Query(5000, le=20000)):
         ids = [t for g in groups[:limit] for t in g]
         rows = {r["id"]: dict(r) for r in _rows_chunked(conn, ids)}
         lib, mates = duplicates.placement(conn.execute("SELECT id, directory, album FROM tracks"))
-    import os
-    writable: dict[str, bool] = {}
+        # The list's own track shape (quality dot fields, read_only, ...).
+        full = {t["id"]: t for t in _tracks(conn, list(rows.values()))}
     out = []
     for g in groups[:limit]:
         tracks = []
         for tid in g:
             r = rows[tid]
-            d = r["directory"]
-            if d not in writable:
-                writable[d] = os.access(d, os.W_OK)
-            tracks.append({k: r[k] for k in ("id", "title", "artist", "album", "path", "directory", "format",
-                                              "bitrate", "sample_rate", "size", "duration")}
-                          | {"read_only": not writable[d], "likelihood": best.get(tid, {}).get("pct"),
-                             "evidence": best.get(tid, {}).get("kinds", {}), "library": lib.get(tid),
-                             "album_key": duplicates.album_key(r), "album_mates": mates.get(duplicates.album_key(r), 1)})
+            tracks.append(full[tid] | {"likelihood": best.get(tid, {}).get("pct"),
+                                       "evidence": best.get(tid, {}).get("kinds", {}), "library": lib.get(tid),
+                                       "album_key": duplicates.album_key(r),
+                                       "album_mates": mates.get(duplicates.album_key(r), 1)})
         out.append({"tracks": tracks, "likelihood": max((t["likelihood"] or 0) for t in tracks)})
     return {"total": len(groups), "groups": out, "min_likelihood": duplicates.minimum(),
             "keep_libraries": duplicates.keep_order()}

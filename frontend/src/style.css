@@ -1335,7 +1335,7 @@ body.grid-editing .track-table .col-check { display: none; }
   position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: col-resize;
   border-right: 2px solid transparent;
 }
-.track-table th:hover .col-resizer { border-right-color: var(--border); }
+.track-table th:hover .col-resizer, .dup-table th:hover .col-resizer { border-right-color: var(--border); }
 .col-resizer:hover, body.col-resizing .col-resizer { border-right-color: var(--accent) !important; }
 body.col-resizing { cursor: col-resize; user-select: none; }
 
@@ -1577,11 +1577,26 @@ button.scan-status[hidden] { display: none; }
 
 /* Duplicates review */
 .dup-controls.pr-controls { display: flex; flex-direction: column; gap: 6px; }
-.dup-table { font-family: var(--font); }
-.dup-table td { word-break: normal; }
 .dup-loser td { color: var(--text-dim); text-decoration: line-through; }
-.dup-loser td:nth-child(2) { text-decoration: none; }
-.dup-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dup-loser td.dup-k, .dup-loser td.dup-g, .dup-loser td.dup-q { text-decoration: none; }
+.dup-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; font-size: 12px; }
+.dup-pick input[type=number] { width: 3.6em; padding: 1px 4px; }
+.dup-modal { width: 96vw; max-width: 96vw; height: 92vh; max-height: 92vh; }
+.dup-head { gap: 10px; padding-top: 6px; padding-bottom: 6px; }
+.dup-about { cursor: help; color: var(--text-muted); }
+.dup-body { padding: 0; overflow: auto; }
+.dup-table { table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.dup-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-elevated, var(--bg)); text-align: left; font-weight: 600;
+  padding: 3px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; cursor: grab; }
+.dup-table td { padding: 1px 6px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dup-table tr.dup-first td { border-top: 1px solid var(--border); }
+.dup-table tr.dup-alt td { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.dup-table tr.dup-off td:not(.dup-g) { opacity: 0.75; }
+.dup-table td.dup-g { vertical-align: top; padding: 2px 4px; }
+.dup-table td.dup-g .dup-gap { margin-left: 2px; cursor: help; }
+.dup-table td.dup-k, .dup-table td.dup-q { text-align: center; padding: 1px 2px; }
+.dup-table input { margin: 0; vertical-align: middle; }
+.dup-num { text-align: right; font-variant-numeric: tabular-nums; }
 .dup-gap { color: var(--warning, #d29922); }
 .dup-keeplib { color: var(--accent); }
 .dup-summary { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 0.9em; }

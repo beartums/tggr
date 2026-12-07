@@ -2365,7 +2365,8 @@ const afterDedupe = async () => {
   await renderQualityPanel()
   await refreshUndoButton()
 }
-dedupeBtn.addEventListener('click', () => openDuplicates(afterDedupe))
+// With tracks selected: only their groups, those copies kept.
+dedupeBtn.addEventListener('click', () => openDuplicates(afterDedupe, undefined, [...state.selectedIds]))
 
 // "Missing lyrics" view: look up the selection, or every track listed, in the
 // background (Settings → Background); what's found is staged for review.
