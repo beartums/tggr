@@ -491,10 +491,15 @@ const VIEW_SPECS: ViewSpec[] = [
 const VIEW_SETTINGS = new Map<string, () => void>(VIEW_SPECS.map(v => [v.issue, () => void openViewSettings(v)]))
 VIEW_SETTINGS.set('duplicate_tracks', () => void openDuplicateSettings())
 
-/** Duplicate tracks ⚙: how likely (%) two copies must be the same recording to count. */
+/**
+ * Duplicate tracks ⚙: how likely (%) two copies must be the same recording to
+ * count, and which libraries' copies are kept first (pressed = kept first, in
+ * the order shown; ↑ moves one up). Staged until Save.
+ */
 async function openDuplicateSettings() {
-  let s: AppSettings
-  try { s = await api.settings.get() } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+  let s: AppSettings, libs: { path: string; name: string }[]
+  try { [s, libs] = await Promise.all([api.settings.get(), api.settings.libraries()]) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+  const keep = (s.duplicate_keep_libraries ?? []).filter(p => libs.some(l => l.path === p))
   const overlay = document.createElement('div')
   overlay.className = 'modal-overlay'
   overlay.innerHTML = `
@@ -505,6 +510,9 @@ async function openDuplicateSettings() {
         <span>% likely to be the same recording</span></div>
       <div class="al-dim vs-help">Same title, artist and length: 70–80% (+10 on the same album; 25% when their MusicBrainz recordings differ).
         Same MusicBrainz recording: 97%. Same sound (fingerprints): 70–99%. Kinds that agree add up.</div>
+      <div class="vs-row"><span>Keep copies in these libraries first</span></div>
+      <div class="vs-libs" id="vs-libs"></div>
+      <div class="al-dim vs-help">Press a library to keep its copies over the others' (a Lidarr root belongs first: Lidarr re-fetches what goes missing there). Then the copy in the fuller album, then quality.</div>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="vs-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="vs-save">Save</button>
@@ -512,13 +520,31 @@ async function openDuplicateSettings() {
     </div>`
   document.body.appendChild(overlay)
   const q = <T extends HTMLElement>(sel: string) => overlay.querySelector<T>(sel)!
+  const renderLibs = () => {
+    const ordered = [...keep.map(p => libs.find(l => l.path === p)!), ...libs.filter(l => !keep.includes(l.path))]
+    q('#vs-libs').innerHTML = ordered.map(l => {
+      const at = keep.indexOf(l.path)
+      return `<div class="vs-lib"><button type="button" class="tog" data-keep-lib="${esc(l.path)}" aria-pressed="${at >= 0}" title="${esc(l.path)}">${at >= 0 ? `${at + 1}. ` : ''}${esc(l.name)}</button>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" data-up-lib="${esc(l.path)}" title="Keep before the one above" ${at > 0 ? '' : 'disabled'}>↑</button></div>`
+    }).join('')
+  }
+  q('#vs-libs').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button')
+    if (!b) return
+    const p = b.dataset.keepLib ?? b.dataset.upLib!
+    const at = keep.indexOf(p)
+    if (b.dataset.keepLib) { if (at >= 0) keep.splice(at, 1); else keep.push(p) }
+    else if (at > 0) { keep.splice(at, 1); keep.splice(at - 1, 0, p) }
+    renderLibs()
+  })
+  renderLibs()
   const close = () => overlay.remove()
   overlay.addEventListener('click', e => { if (e.target === overlay) close() })
   q('#vs-cancel').addEventListener('click', close)
   q('#vs-save').addEventListener('click', async () => {
     const n = Math.round(Number(q<HTMLInputElement>('#vs-dup-min').value))
     if (!(n >= 1 && n <= 99)) { toast('Pick 1–99%', 'error'); return }
-    try { await api.settings.update({ duplicate_min_likelihood: n }) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+    try { await api.settings.update({ duplicate_min_likelihood: n, duplicate_keep_libraries: keep }) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
     close()
     state.qualityIssues = null
     state.offset = 0

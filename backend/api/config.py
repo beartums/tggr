@@ -88,6 +88,8 @@ class AppSettings(BaseModel):
     quality_off: list[str] = []
     # Duplicate tracks (core/duplicates.py, the view's ⚙): pairs at least this likely (%) count.
     duplicate_min_likelihood: int = 60
+    # ... and copies in these libraries are kept first, in this order (the rest after).
+    duplicate_keep_libraries: list[str] = []
     # Tags panel: each tag's values open to the next tag in its list, and so on.
     browse_paths: dict[str, list[str]] = {"artist": ["album"], "album_artist": ["album"]}
     # Characters in tag values -> names (core/naming.py), as Lidarr's Media Management:

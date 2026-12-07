@@ -11,7 +11,9 @@ Each pair gets a likelihood (%) from its evidence:
 - sound: chromaprint fingerprints (fpcalc, stored by the fingerprint job)
   that match, which catches copies whose tags disagree.
 Pairs at or above the threshold setting merge into groups, each ranked
-keeper-first (lossless, then bitrate, sample rate, size).
+keeper-first: a library earlier in the keep order (duplicate_keep_libraries)
+first, then the copy in the fuller album (so cleaning up doesn't leave gaps),
+then lossless, bitrate, sample rate, size.
 
 Albums are duplicates when the same cleaned-up album + album artist sits in
 more than one folder.
@@ -23,6 +25,7 @@ call refresh first.
 from __future__ import annotations
 
 import json
+import os
 import re
 
 from core.lyricsgroups import _base
@@ -162,6 +165,42 @@ def likelihood(kinds: dict[str, float]) -> int:
     return round(100 * (1 - miss))
 
 
+def keep_order() -> list[str]:
+    """Libraries whose copies are kept first (Duplicate tracks ⚙), then the rest."""
+    try:
+        from api.config import _load
+        return [os.path.normpath(p) for p in _load().duplicate_keep_libraries]
+    except Exception:
+        return []
+
+
+def library_of(directory: str, roots: list[str]) -> str | None:
+    """The library root holding this folder (the longest that matches)."""
+    hit = None
+    for r in roots:
+        if (directory == r or directory.startswith(r + "/")) and (hit is None or len(r) > len(hit)):
+            hit = r
+    return hit
+
+
+def album_key(r) -> str:
+    """A folder + its cleaned-up album: the copies that make up one album."""
+    return f"{r['directory']}\n{norm_title(r['album'])}" if norm_title(r["album"]) else ""
+
+
+def placement(rows) -> tuple[dict[int, str | None], dict[str, int]]:
+    """Each track's library, and how many tracks share each album_key."""
+    from api.config import get_library_roots
+    roots = [os.path.normpath(str(r)) for r in get_library_roots()]
+    lib, mates = {}, {}
+    for r in rows:
+        lib[r["id"]] = library_of(r["directory"], roots)
+        k = album_key(r)
+        if k:
+            mates[k] = mates.get(k, 0) + 1
+    return lib, mates
+
+
 def minimum() -> int:
     """The threshold setting (Duplicate tracks ⚙)."""
     try:
@@ -179,7 +218,7 @@ def scored(conn, min_pct: int | None = None) -> tuple[list[list[int]], dict[int,
     """
     floor = minimum() if min_pct is None else min_pct
     rows = {r["id"]: r for r in conn.execute(
-        "SELECT id, title, artist, album, mb_track_id, duration, format, bitrate, sample_rate, size FROM tracks")}
+        "SELECT id, title, artist, album, directory, mb_track_id, duration, format, bitrate, sample_rate, size FROM tracks")}
     ev: Evidence = {}
     _by_tags(rows.values(), ev)
     _by_recording(rows.values(), ev)
@@ -206,7 +245,14 @@ def scored(conn, min_pct: int | None = None) -> tuple[list[list[int]], dict[int,
     groups: dict[int, list[int]] = {}
     for x in parent:
         groups.setdefault(find(x), []).append(x)
-    out = [sorted(g, key=lambda i: rank_key(rows[i]), reverse=True) for g in groups.values() if len(g) > 1]
+    lib, mates = placement(rows.values())
+    order = keep_order()
+
+    def keeper(i):
+        r = rows[i]
+        pos = order.index(lib[i]) if lib[i] in order else len(order)
+        return (-pos, mates.get(album_key(r), 1), *rank_key(r))
+    out = [sorted(g, key=keeper, reverse=True) for g in groups.values() if len(g) > 1]
     out.sort(key=lambda g: (norm_artist(rows[g[0]]["artist"]), norm_title(rows[g[0]]["title"])))
     return out, best
 
@@ -242,7 +288,7 @@ def refresh(conn) -> None:
     global _rank, _folders, _state, _groups, _best
     from core.config import settings
     floor = minimum()
-    state = (str(settings.config_dir), floor, *conn.execute(
+    state = (str(settings.config_dir), floor, tuple(keep_order()), *conn.execute(
         "SELECT (SELECT COUNT(*) FROM tracks), (SELECT MAX(COALESCE(tagged_at, 0)) FROM tracks), "
         "(SELECT MAX(scanned_at) FROM tracks), (SELECT COUNT(*) FROM fingerprints), (SELECT TOTAL(mtime) FROM fingerprints), "
         "(SELECT COALESCE(SUM(id), 0) FROM tracks)").fetchone())
