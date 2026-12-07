@@ -489,6 +489,43 @@ const VIEW_SPECS: ViewSpec[] = [
 ]
 /** Quality views with their own settings (the ⚙ after the name). */
 const VIEW_SETTINGS = new Map<string, () => void>(VIEW_SPECS.map(v => [v.issue, () => void openViewSettings(v)]))
+VIEW_SETTINGS.set('duplicate_tracks', () => void openDuplicateSettings())
+
+/** Duplicate tracks ⚙: how likely (%) two copies must be the same recording to count. */
+async function openDuplicateSettings() {
+  let s: AppSettings
+  try { s = await api.settings.get() } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+  const overlay = document.createElement('div')
+  overlay.className = 'modal-overlay'
+  overlay.innerHTML = `
+    <div class="modal-card view-settings">
+      <div class="modal-title">Duplicate tracks: what it counts</div>
+      <div class="vs-row"><span>Copies at least</span>
+        <input type="number" id="vs-dup-min" min="1" max="99" step="1" value="${s.duplicate_min_likelihood ?? 60}" style="width:4.5em" />
+        <span>% likely to be the same recording</span></div>
+      <div class="al-dim vs-help">Same title, artist and length: 70–80% (+10 on the same album; 25% when their MusicBrainz recordings differ).
+        Same MusicBrainz recording: 97%. Same sound (fingerprints): 70–99%. Kinds that agree add up.</div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="vs-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="vs-save">Save</button>
+      </div>
+    </div>`
+  document.body.appendChild(overlay)
+  const q = <T extends HTMLElement>(sel: string) => overlay.querySelector<T>(sel)!
+  const close = () => overlay.remove()
+  overlay.addEventListener('click', e => { if (e.target === overlay) close() })
+  q('#vs-cancel').addEventListener('click', close)
+  q('#vs-save').addEventListener('click', async () => {
+    const n = Math.round(Number(q<HTMLInputElement>('#vs-dup-min').value))
+    if (!(n >= 1 && n <= 99)) { toast('Pick 1–99%', 'error'); return }
+    try { await api.settings.update({ duplicate_min_likelihood: n }) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+    close()
+    state.qualityIssues = null
+    state.offset = 0
+    await renderQualityPanel()
+    await loadTracks()
+  })
+}
 
 async function openViewSettings(v: ViewSpec) {
   let s: AppSettings
@@ -2296,12 +2333,13 @@ const dedupeBtn      = document.getElementById('dedupe-btn') as HTMLButtonElemen
 const refileBtn      = document.getElementById('refile-btn') as HTMLButtonElement
 const qualityToolbar = document.getElementById('quality-toolbar') as HTMLElement
 
-dedupeBtn.addEventListener('click', () => openDuplicates(async () => {
+const afterDedupe = async () => {
   state.qualityIssues = null
   await loadTracks()
   await renderQualityPanel()
   await refreshUndoButton()
-}))
+}
+dedupeBtn.addEventListener('click', () => openDuplicates(afterDedupe))
 
 // "Missing lyrics" view: look up the selection, or every track listed, in the
 // background (Settings → Background); what's found is staged for review.
@@ -3806,6 +3844,8 @@ initGridEdit({
 trackTbody.addEventListener('click', async (e) => {
   const search = (e.target as HTMLElement).closest<HTMLElement>('[data-lyrics-search]')
   if (search) { openLyricsSearch(Number(search.dataset.lyricsSearch), undefined, refreshAfterEdit); return }
+  const dup = (e.target as HTMLElement).closest<HTMLElement>('[data-dup]')
+  if (dup) { e.stopPropagation(); void openDuplicates(afterDedupe, Number(dup.dataset.dup)); return }
   if (gridActive()) return   // sheet mode: clicks edit cells, they don't select
   const tr = (e.target as HTMLElement).closest<HTMLTableRowElement>('tr')
   if (!tr?.dataset.id) return   // the greyed rows of files tggr can't read aren't tracks

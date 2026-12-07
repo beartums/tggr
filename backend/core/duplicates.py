@@ -1,14 +1,17 @@
 """
 Duplicate tracks and albums.
 
-Tracks are duplicates when they are the same recording more than once:
-- by tags: the same cleaned-up title and first artist ("The", "feat. X",
+Tracks are duplicates when they are likely the same recording more than once.
+Each pair gets a likelihood (%) from its evidence:
+- tags: the same cleaned-up title and first artist ("The", "feat. X",
   "(Remastered)" and the like ignored) AND lengths within TOLERANCE seconds,
-  so a live take or a remix of the same song isn't one;
-- by sound: chromaprint fingerprints (fpcalc, stored by the fingerprint job)
+  so a live take or a remix of the same song isn't one; more for the same
+  album, much less when their MusicBrainz recording ids differ;
+- musicbrainz: the same recording id;
+- sound: chromaprint fingerprints (fpcalc, stored by the fingerprint job)
   that match, which catches copies whose tags disagree.
-Both kinds merge into one set of groups, each ranked keeper-first (lossless,
-then bitrate, sample rate, size).
+Pairs at or above the threshold setting merge into groups, each ranked
+keeper-first (lossless, then bitrate, sample rate, size).
 
 Albums are duplicates when the same cleaned-up album + album artist sits in
 more than one folder.
@@ -53,29 +56,65 @@ def rank_key(r) -> tuple:
     return ((r["format"] or "").lower() in LOSSLESS, r["bitrate"] or 0, r["sample_rate"] or 0, r["size"] or 0)
 
 
-def _by_tags(rows) -> list[list[int]]:
+# How likely two tracks are the same recording, from each kind of evidence (%).
+# Independent kinds combine (1 - the product of the misses); the threshold
+# (Settings: duplicate_min_likelihood, the Duplicate tracks view's ⚙) decides
+# which pairs count.
+TAGS_EXACT, TAGS_AT_TOLERANCE = 80.0, 70.0   # same title + artist, lengths 0 s / TOLERANCE apart
+TAGS_NO_LENGTH = 50.0                        # same title + artist, a length unknown
+SAME_ALBUM = 10.0                            # ... and the same cleaned-up album
+OTHER_RECORDING = 25.0                       # ... but MusicBrainz says different recordings
+SAME_RECORDING = 97.0                        # the same MusicBrainz recording id
+SOUND_AT_SIMILAR, SOUND_IDENTICAL = 70.0, 99.0
+DEFAULT_MIN = 60
+
+Evidence = dict[tuple[int, int], dict[str, float]]   # (a, b), a < b -> {kind: %}
+
+
+def _add(ev: Evidence, a: int, b: int, kind: str, pct: float) -> None:
+    k = (a, b) if a < b else (b, a)
+    ev.setdefault(k, {})
+    ev[k][kind] = max(ev[k].get(kind, 0.0), pct)
+
+
+def _by_tags(rows, ev: Evidence) -> None:
     buckets: dict[tuple, list] = {}
     for r in rows:
         k = (norm_title(r["title"]), norm_artist(r["artist"]))
         if all(k):
             buckets.setdefault(k, []).append(r)
-    out = []
     for members in buckets.values():
-        if len(members) < 2:
+        if len(members) < 2 or len(members) > 200:
             continue
-        # Clusters of lengths no more than TOLERANCE apart; no length fits anywhere.
-        members.sort(key=lambda r: r["duration"] or 0)
-        cluster, last = [members[0]], members[0]["duration"]
-        for r in members[1:]:
-            d = r["duration"]
-            if d is None or last is None or d - last <= TOLERANCE:
-                cluster.append(r)
-            else:
-                out.append(cluster)
-                cluster = [r]
-            last = d if d is not None else last
-        out.append(cluster)
-    return [[r["id"] for r in c] for c in out if len(c) > 1]
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                da, db_ = a["duration"], b["duration"]
+                if da is None or db_ is None:
+                    pct = TAGS_NO_LENGTH
+                else:
+                    gap = abs(da - db_)
+                    if gap > TOLERANCE:
+                        continue
+                    pct = TAGS_EXACT - (TAGS_EXACT - TAGS_AT_TOLERANCE) * gap / TOLERANCE
+                if a["album"] and norm_title(a["album"]) == norm_title(b["album"]):
+                    pct += SAME_ALBUM
+                ma, mb = a["mb_track_id"], b["mb_track_id"]
+                if ma and mb and ma != mb:
+                    pct = min(pct, OTHER_RECORDING)
+                _add(ev, a["id"], b["id"], "tags", pct)
+
+
+def _by_recording(rows, ev: Evidence) -> None:
+    buckets: dict[str, list] = {}
+    for r in rows:
+        if r["mb_track_id"]:
+            buckets.setdefault(r["mb_track_id"].strip().lower(), []).append(r)
+    for members in buckets.values():
+        if len(members) < 2 or len(members) > 50:     # one id on many files: mis-tagged
+            continue
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                _add(ev, a["id"], b["id"], "musicbrainz", SAME_RECORDING)
 
 
 def _similar(a: list[int], b: list[int]) -> float:
@@ -90,7 +129,7 @@ def _similar(a: list[int], b: list[int]) -> float:
     return best
 
 
-def _by_sound(conn) -> list[list[int]]:
+def _by_sound(conn, ev: Evidence) -> None:
     rows = conn.execute(
         "SELECT f.track_id, f.fp, t.duration FROM fingerprints f JOIN tracks t ON t.id = f.track_id "
         "WHERE f.fp != '' AND f.mtime = t.mtime").fetchall()
@@ -108,16 +147,43 @@ def _by_sound(conn) -> list[list[int]]:
             for b in ids[i + 1:]:
                 k = (a, b) if a < b else (b, a)
                 shared[k] = shared.get(k, 0) + 1
-    pairs = [(a, b) for (a, b), n in shared.items()
-             if n >= 4 and abs(fps[a][1] - fps[b][1]) <= TOLERANCE + 1
-             and _similar(fps[a][0], fps[b][0]) >= SIMILAR]
-    return [list(p) for p in pairs]
+    for (a, b), n in shared.items():
+        if n < 4 or abs(fps[a][1] - fps[b][1]) > TOLERANCE + 1:
+            continue
+        s = _similar(fps[a][0], fps[b][0])
+        if s >= SIMILAR:
+            _add(ev, a, b, "sound", SOUND_AT_SIMILAR + (SOUND_IDENTICAL - SOUND_AT_SIMILAR) * (s - SIMILAR) / (1 - SIMILAR))
 
 
-def compute(conn) -> list[list[int]]:
-    """Duplicate groups (track ids), each keeper-first, largest groups first."""
+def likelihood(kinds: dict[str, float]) -> int:
+    miss = 1.0
+    for pct in kinds.values():
+        miss *= 1 - min(pct, 99.0) / 100
+    return round(100 * (1 - miss))
+
+
+def minimum() -> int:
+    """The threshold setting (Duplicate tracks ⚙)."""
+    try:
+        from api.config import _load
+        return int(_load().duplicate_min_likelihood)
+    except Exception:
+        return DEFAULT_MIN
+
+
+def scored(conn, min_pct: int | None = None) -> tuple[list[list[int]], dict[int, dict]]:
+    """
+    Duplicate groups (track ids, each keeper-first, by artist and title) from
+    the pairs at least min_pct likely, and per track in a group its best pair:
+    {"pct", "kinds": {kind: %}, "with": other track id}.
+    """
+    floor = minimum() if min_pct is None else min_pct
     rows = {r["id"]: r for r in conn.execute(
-        "SELECT id, title, artist, duration, format, bitrate, sample_rate, size FROM tracks")}
+        "SELECT id, title, artist, album, mb_track_id, duration, format, bitrate, sample_rate, size FROM tracks")}
+    ev: Evidence = {}
+    _by_tags(rows.values(), ev)
+    _by_recording(rows.values(), ev)
+    _by_sound(conn, ev)
     parent: dict[int, int] = {}
 
     def find(x):
@@ -126,18 +192,28 @@ def compute(conn) -> list[list[int]]:
             x = parent[x]
         return x
 
-    for group in _by_tags(rows.values()) + _by_sound(conn):
-        for g in group:
-            parent.setdefault(g, g)
-        root = find(group[0])
-        for g in group[1:]:
-            parent[find(g)] = root
+    best: dict[int, dict] = {}
+    for (a, b), kinds in ev.items():
+        pct = likelihood(kinds)
+        if pct < floor or a not in rows or b not in rows:
+            continue
+        parent.setdefault(a, a)
+        parent.setdefault(b, b)
+        parent[find(b)] = find(a)
+        for x, y in ((a, b), (b, a)):
+            if pct > best.get(x, {}).get("pct", -1):
+                best[x] = {"pct": pct, "kinds": {k: round(v) for k, v in kinds.items()}, "with": y}
     groups: dict[int, list[int]] = {}
     for x in parent:
         groups.setdefault(find(x), []).append(x)
     out = [sorted(g, key=lambda i: rank_key(rows[i]), reverse=True) for g in groups.values() if len(g) > 1]
     out.sort(key=lambda g: (norm_artist(rows[g[0]]["artist"]), norm_title(rows[g[0]]["title"])))
-    return out
+    return out, best
+
+
+def compute(conn, min_pct: int | None = None) -> list[list[int]]:
+    """Duplicate groups (track ids), each keeper-first."""
+    return scored(conn, min_pct)[0]
 
 
 def albums(conn) -> list[list[str]]:
@@ -154,6 +230,8 @@ def albums(conn) -> list[list[str]]:
 # Last computed: track id -> its group's position; folder -> its album group's.
 _rank: dict[int, int] = {}
 _folders: dict[str, int] = {}
+_groups: list[list[int]] = []
+_best: dict[int, dict] = {}
 
 
 _state: tuple | None = None
@@ -161,15 +239,17 @@ _state: tuple | None = None
 
 def refresh(conn) -> None:
     """Recompute, unless nothing that matters changed since the last time."""
-    global _rank, _folders, _state
+    global _rank, _folders, _state, _groups, _best
     from core.config import settings
-    state = (str(settings.config_dir), *conn.execute(
+    floor = minimum()
+    state = (str(settings.config_dir), floor, *conn.execute(
         "SELECT (SELECT COUNT(*) FROM tracks), (SELECT MAX(COALESCE(tagged_at, 0)) FROM tracks), "
         "(SELECT MAX(scanned_at) FROM tracks), (SELECT COUNT(*) FROM fingerprints), (SELECT TOTAL(mtime) FROM fingerprints), "
         "(SELECT COALESCE(SUM(id), 0) FROM tracks)").fetchone())
     if state == _state:
         return
-    _rank = {tid: i for i, g in enumerate(compute(conn)) for tid in g}
+    _groups, _best = scored(conn, floor)
+    _rank = {tid: i for i, g in enumerate(_groups) for tid in g}
     _folders = {d: i for i, g in enumerate(albums(conn)) for d in g}
     _state = state
 
@@ -180,3 +260,19 @@ def dup_rank(track_id):
 
 def dup_album(directory):
     return _folders.get(directory)
+
+
+def info(track_ids) -> dict[int, dict]:
+    """
+    For the list's ⧉ mark (after refresh): each of these tracks that has a
+    duplicate -> {"pct", "kinds", "keeper": is it its group's keeper,
+    "others": the rest of its group's ids, keeper first}.
+    """
+    out = {}
+    for tid in track_ids:
+        i = _rank.get(tid)
+        if i is None:
+            continue
+        g = _groups[i]
+        out[tid] = {**_best.get(tid, {}), "keeper": g[0] == tid, "others": [x for x in g if x != tid]}
+    return out

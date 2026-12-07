@@ -127,6 +127,7 @@ def _tracks(conn, rows) -> list[dict]:
         dirs_shown)} if dirs_shown else set()
     writable: dict[str, bool] = {}
     present: dict[str, set] = {}   # folder -> file names on disk (missing-file flag)
+    dups = _duplicate_marks(conn, ids)
     out = []
     for r in rows:
         e = entries.get(r["id"])
@@ -149,8 +150,24 @@ def _tracks(conn, rows) -> list[dict]:
                     "groups": [names[g] for g in assigned.get(r["id"], []) if g in names],
                     # Quality checks its groups turn off: the dot skips them (frontend quality.ts)
                     "quality_off": grp.quality_off(gs, assigned.get(r["id"], [])),
-                    "lyrics_lookup": looked.get(r["id"])})
+                    "lyrics_lookup": looked.get(r["id"]),
+                    "duplicate": dups.get(r["id"])})
     return out
+
+
+def _duplicate_marks(conn, ids: list[int]) -> dict[int, dict]:
+    """The list's ⧉ mark: each shown track's duplicates (unless the check is switched off: it's slow)."""
+    from api.config import _load
+    if not ids or "duplicate_tracks" in _load().quality_off:
+        return {}
+    duplicates.refresh(conn)
+    marks = duplicates.info(ids)
+    others = sorted({o for m in marks.values() for o in m["others"]})
+    where = {r["id"]: r for r in _rows_chunked(conn, others)} if others else {}
+    for m in marks.values():
+        m["others"] = [{k: where[o][k] for k in ("id", "path", "format", "bitrate")}
+                       for o in m["others"] if o in where]
+    return marks
 
 
 # Tags the sidebar can browse by (Tags panel: tag -> values).
@@ -466,7 +483,7 @@ def list_duplicates(limit: int = Query(500, le=5000)):
     /remove or /delete-files, so it is undoable like any removal.
     """
     with db() as conn:
-        groups = duplicates.compute(conn)
+        groups, best = duplicates.scored(conn)
         ids = [t for g in groups[:limit] for t in g]
         rows = {r["id"]: dict(r) for r in _rows_chunked(conn, ids)}
     import os
@@ -481,9 +498,10 @@ def list_duplicates(limit: int = Query(500, le=5000)):
                 writable[d] = os.access(d, os.W_OK)
             tracks.append({k: r[k] for k in ("id", "title", "artist", "album", "path", "directory", "format",
                                               "bitrate", "sample_rate", "size", "duration")}
-                          | {"read_only": not writable[d]})
-        out.append({"tracks": tracks})
-    return {"total": len(groups), "groups": out}
+                          | {"read_only": not writable[d], "likelihood": best.get(tid, {}).get("pct"),
+                             "evidence": best.get(tid, {}).get("kinds", {})})
+        out.append({"tracks": tracks, "likelihood": max((t["likelihood"] or 0) for t in tracks)})
+    return {"total": len(groups), "groups": out, "min_likelihood": duplicates.minimum()}
 
 
 @router.post("/fingerprints")

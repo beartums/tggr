@@ -86,6 +86,8 @@ class AppSettings(BaseModel):
     # Quality checks left out of the Quality panel's counts (they're slow on a big
     # library); each is switched in the Quality panel, with ↻ to run it. Keys: api/library.py.
     quality_off: list[str] = []
+    # Duplicate tracks (core/duplicates.py, the view's ⚙): pairs at least this likely (%) count.
+    duplicate_min_likelihood: int = 60
     # Tags panel: each tag's values open to the next tag in its list, and so on.
     browse_paths: dict[str, list[str]] = {"artist": ["album"], "album_artist": ["album"]}
     # Characters in tag values -> names (core/naming.py), as Lidarr's Media Management:

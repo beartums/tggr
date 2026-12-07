@@ -1470,6 +1470,9 @@ button.scan-status[hidden] { display: none; }
 .editor-file-warn { color: var(--text); padding: 6px 8px; margin-bottom: 4px; border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .missing-mark { color: var(--danger); cursor: help; }
+.dup-mark { color: var(--warning, #d29922); cursor: pointer; }
+.dup-mark.dup-keeper { color: var(--text-muted); }
+.dup-pct { font-variant-numeric: tabular-nums; }
 .row-missing td { color: var(--text-muted); }
 .row-missing .col-title { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .album-list { flex: 1; overflow: auto; }
