@@ -7,15 +7,22 @@ import { api, DuplicateGroup } from './api'
 import { toast } from './toast'
 import { esc, fmtBitrate, fmtDuration, fmtSampleRate } from './util'
 import { errText, shortPath } from './staged'
+import { KIND_LABEL } from './columns'
 
 const fmtSize = (b: number | null) => b ? `${(b / 1048576).toFixed(1)} MB` : ''
+const evidenceText = (e: Record<string, number>) => 'Evidence: ' + (Object.entries(e).map(([k, v]) => `${KIND_LABEL[k] ?? k} ${v}%`).join(', ') || 'none')
 
-export async function openDuplicates(onDone: () => Promise<void>) {
-  let groups: DuplicateGroup[], total: number
+/** focus: open on just the group holding this track (a list row's ⧉). */
+export async function openDuplicates(onDone: () => Promise<void>, focus?: number) {
+  let groups: DuplicateGroup[], total: number, minPct: number
   let fp: { tracks: number; fingerprinted: number; available: boolean }
   try {
-    [{ groups, total }, fp] = await Promise.all([api.library.duplicates(), api.library.fingerprints()])
+    [{ groups, total, min_likelihood: minPct }, fp] = await Promise.all([api.library.duplicates(), api.library.fingerprints()])
   } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+  if (focus != null) {
+    groups = groups.filter(g => g.tracks.some(t => t.id === focus))
+    total = groups.length
+  }
   if (!groups.length) { toast('No duplicates found', 'info'); return }
 
   const keep = groups.map(g => g.tracks.find(t => !t.read_only)?.id ?? g.tracks[0].id)
@@ -33,13 +40,13 @@ export async function openDuplicates(onDone: () => Promise<void>) {
         <button class="btn btn-ghost btn-icon fix-confirm-close" aria-label="Close">✕</button>
       </div>
       <div class="pr-controls dup-controls">
-        <div class="ma-dim">Same cleaned-up title and artist with lengths within 2 s, or the same sound. The suggested keeper is picked: lossless first, then bitrate, sample rate, size.</div>
+        <div class="ma-dim">Copies at least ${minPct}% likely to be the same recording (the view's ⚙): from the same cleaned-up title and artist with lengths within 2 s, the same MusicBrainz recording, or the same sound. The suggested keeper is picked: lossless first, then bitrate, sample rate, size.</div>
         <div class="ma-dim">${fpLine}</div>
         <label class="pr-select">The others
           <select id="dup-mode"><option value="remove">Remove from the library (files stay; a rescan adds them back)</option><option value="trash">Move their files to the trash</option></select></label>
       </div>
       <div class="fix-confirm-body pr-body">
-        <table class="pr-table dup-table"><thead><tr><th class="pr-check"></th><th>Keep</th><th>Track</th><th>Folder</th><th>Format</th><th>Length</th><th>Size</th></tr></thead>
+        <table class="pr-table dup-table"><thead><tr><th class="pr-check"></th><th>Keep</th><th>Track</th><th>Folder</th><th>Format</th><th>Length</th><th>Size</th><th title="How likely it's the same recording as its closest copy">Likely</th></tr></thead>
           <tbody id="dup-rows"></tbody></table>
       </div>
       <div class="fix-confirm-footer">
@@ -62,7 +69,7 @@ export async function openDuplicates(onDone: () => Promise<void>) {
       const off = skip.has(i)
       const head = g.tracks[0]
       return `<tr class="pr-folder${off ? ' pr-excluded' : ''}"><td class="pr-check"><input type="checkbox" data-group="${i}" ${off ? '' : 'checked'} title="Untick to leave this group alone" /></td>
-          <td colspan="6">${esc(head.title ?? '')} <span class="ma-dim">· ${esc(head.artist ?? '')} · ${g.tracks.length} copies</span></td></tr>
+          <td colspan="7">${esc(head.title ?? '')} <span class="ma-dim">· ${esc(head.artist ?? '')} · ${g.tracks.length} copies · <span class="dup-pct" title="How likely its closest pair is the same recording">${g.likelihood}% likely</span></span></td></tr>
         ${g.tracks.map(t => {
           const kept = t.id === keep[i]
           const fate = off || kept ? '' : ' dup-loser'
@@ -72,7 +79,8 @@ export async function openDuplicates(onDone: () => Promise<void>) {
             <td>${esc(t.title ?? '')} <span class="ma-dim">· ${esc(t.album ?? '')}</span>${t.read_only ? ' <span class="ma-dim">🔒 read-only</span>' : ''}</td>
             <td class="dup-path" title="${esc(t.path)}">${esc(shortPath(t.directory))}</td>
             <td>${esc(t.format.toUpperCase())} ${fmtBitrate(t.bitrate)} ${t.sample_rate ? `<span class="ma-dim">${fmtSampleRate(t.sample_rate)}</span>` : ''}</td>
-            <td>${fmtDuration(t.duration)}</td><td>${fmtSize(t.size)}</td></tr>`
+            <td>${fmtDuration(t.duration)}</td><td>${fmtSize(t.size)}</td>
+            <td class="dup-pct" title="${esc(evidenceText(t.evidence))}">${t.likelihood ?? ''}${t.likelihood != null ? '%' : ''}</td></tr>`
         }).join('')}`
     }).join('')
     const n = losers().length

@@ -49,6 +49,7 @@ export interface Track {
   rip_match?: string | null
   rip_quality?: string | null
   folder_cover?: boolean          // the folder has a cover image
+  duplicate?: DuplicateMark | null   // likely duplicates of it (null: none, or the check is off)
   scanned_at: number
   first_scanned_at?: number | null   // when the scanner first saw it (older tracks: the file's creation time)
   tagged_at: number | null
@@ -156,8 +157,15 @@ export interface DuplicateTrack {
   id: number; title: string | null; artist: string | null; album: string | null; path: string; directory: string
   format: string; bitrate: number | null; sample_rate: number | null; size: number | null; duration: number | null
   read_only: boolean
+  likelihood: number | null                  // its best pair in the group, %
+  evidence: Record<string, number>           // that pair's evidence: tags / musicbrainz / sound -> %
 }
-export interface DuplicateGroup { tracks: DuplicateTrack[] }   // keeper first
+export interface DuplicateGroup { tracks: DuplicateTrack[]; likelihood: number }   // keeper first
+/** A listed track's duplicates (the ⧉ mark; core/duplicates.py info()). */
+export interface DuplicateMark {
+  pct: number; kinds: Record<string, number>; keeper: boolean
+  others: { id: number; path: string; format: string; bitrate: number | null }[]   // keeper first
+}
 
 export interface AlbumRow {
   album: string; directory: string; tracks: number; expected: number | null; discs: number
@@ -229,6 +237,7 @@ export interface AppSettings {
   cover_embed_size: number
   search_fields: string[]
   quality_off: string[]
+  duplicate_min_likelihood: number   // Duplicate tracks: pairs at least this likely (%) count
   cover_folder_size: number
   browse_paths: Record<string, string[]>
   naming_replace_illegal: boolean
@@ -650,7 +659,7 @@ export const api = {
     historyParts: (id: number) => request<{ id: number; summary: string; parts: HistoryPart[] | null }>('GET', `/api/library/history/${id}`),
     undoPart: (id: number, trackId: number, field: string) =>
       request<{ undone: [number, string]; change_undone: boolean }>('POST', `/api/library/history/${id}/undo-part`, { track_id: trackId, field }),
-    duplicates: () => request<{ total: number; groups: DuplicateGroup[] }>('GET', '/api/library/duplicates'),
+    duplicates: () => request<{ total: number; groups: DuplicateGroup[]; min_likelihood: number }>('GET', '/api/library/duplicates'),
     fingerprints: () => request<{ tracks: number; fingerprinted: number; available: boolean }>('GET', '/api/library/fingerprints'),
     fingerprintAll: () => request<{ job_id: string | null; tracks: number }>('POST', '/api/library/fingerprints'),
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),

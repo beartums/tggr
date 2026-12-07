@@ -90,3 +90,53 @@ def test_fingerprint_job_stores_and_resumes(client, monkeypatch):
 def test_normalizing():
     assert duplicates.norm_title('Let It Go (From "Frozen")') == "let it go"
     assert duplicates.norm_artist("The Pogues; Kirsty MacColl") == "pogues"
+
+
+def _mbid(tid, rec):
+    with db() as conn:
+        conn.execute("UPDATE tracks SET mb_track_id = ? WHERE id = ?", (rec, tid))
+
+
+def test_same_musicbrainz_recording_matches_whatever_the_tags(client):
+    a = _insert("Track 01", "Unknown", duration=200)
+    b = _insert("Wait For It", "Leslie Odom Jr.", duration=260)
+    _mbid(a, "11111111-1111-1111-1111-111111111111")
+    _mbid(b, "11111111-1111-1111-1111-111111111111")
+    g = client.get("/api/library/duplicates").json()["groups"]
+    assert [sorted(t["id"] for t in x["tracks"]) for x in g] == [sorted([a, b])]
+    assert g[0]["likelihood"] == 97 and g[0]["tracks"][0]["evidence"] == {"musicbrainz": 97}
+
+
+def test_different_recordings_with_the_same_name_are_unlikely(client):
+    a = _insert("Intro", "Artist", duration=60)
+    b = _insert("Intro", "Artist", duration=60)
+    _mbid(a, "11111111-1111-1111-1111-111111111111")
+    _mbid(b, "22222222-2222-2222-2222-222222222222")
+    assert _groups(client) == []
+
+
+def test_threshold_setting_and_likelihoods(client):
+    a = _insert("Song", "Artist", duration=200, album="One")
+    b = _insert("Song", "Artist", duration=200, album="One")       # 80 + same album = 90
+    c = _insert("Song", "Artist", duration=202, album="Other")     # 70 with each
+    g = client.get("/api/library/duplicates").json()
+    assert g["min_likelihood"] == 60 and len(g["groups"]) == 1
+    by = {t["id"]: t["likelihood"] for t in g["groups"][0]["tracks"]}
+    assert by == {a: 90, b: 90, c: 70}
+    client.patch("/api/config", json={"duplicate_min_likelihood": 85})
+    assert [sorted(x) for x in _groups(client)] == [sorted([a, b])]
+    client.patch("/api/config", json={"duplicate_min_likelihood": 95})
+    assert _groups(client) == []
+
+
+def test_list_rows_carry_the_duplicate_mark(client):
+    mp3 = _insert("Song", "Artist", fmt="mp3", bitrate=320)
+    flac = _insert("Song", "Artist", fmt="flac", bitrate=900)
+    _insert("Other", "Artist")
+    rows = {t["id"]: t for t in client.get("/api/library/tracks").json()["tracks"]}
+    m = rows[mp3]["duplicate"]
+    assert (m["pct"], m["keeper"], [o["id"] for o in m["others"]], m["others"][0]["format"]) == (80, False, [flac], "flac")
+    assert rows[flac]["duplicate"]["keeper"] is True
+    assert all(t["duplicate"] is None for i, t in rows.items() if i not in (mp3, flac))
+    client.patch("/api/config", json={"quality_off": ["duplicate_tracks"]})
+    assert all(t["duplicate"] is None for t in client.get("/api/library/tracks").json()["tracks"])

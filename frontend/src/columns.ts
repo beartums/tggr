@@ -2,6 +2,19 @@ import { Track } from './api'
 import { state, loadColOrder } from './state'
 import { esc, fmtDuration, fmtBitrate, fmtSampleRate, fmtChannels } from './util'
 
+export const KIND_LABEL: Record<string, string> = { tags: 'same title, artist and length', musicbrainz: 'same MusicBrainz recording', sound: 'same sound' }
+
+/** The title cell's ⧉: this track likely has a copy elsewhere; hover (or hold) says where, click reviews it. */
+export function dupMark(t: Track): string {
+  const d = t.duplicate
+  if (!d?.others.length) return ''
+  const o = d.others[0]
+  const where = d.others.map(x => `${sourcePath(x.path)} (${x.format.toUpperCase()}${x.bitrate ? ` ${fmtBitrate(x.bitrate)}` : ''})`).join('; ')
+  const why = Object.entries(d.kinds).map(([k, v]) => `${KIND_LABEL[k] ?? k} ${v}%`).join(', ')
+  const title = `${d.pct}% likely a duplicate. Also at ${where}. ${d.keeper ? 'This copy is the keeper.' : `Keeper: ${sourcePath(o.path)}.`} Evidence: ${why}. Click to review.`
+  return `<span class="dup-mark${d.keeper ? ' dup-keeper' : ''}" data-dup="${t.id}" title="${esc(title)}">⧉</span> `
+}
+
 const fmtBytes = (n: number) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`
 
 export interface ColDef {
@@ -14,7 +27,7 @@ export interface ColDef {
 export const COL_DEFS: ColDef[] = [
   { key: 'quality',      label: 'Quality',      cls: 'col-quality', render: () => '' },
   { key: 'title',        label: 'Title',        cls: 'col-title',  render: t =>
-    `<span title="${esc(t.path)}">${t.missing ? '<span class="missing-mark" title="File not found on disk — moved or deleted since the last scan">⚠</span> ' : ''}${esc(t.title || t.filename)}</span>` },
+    `<span title="${esc(t.path)}">${t.missing ? '<span class="missing-mark" title="File not found on disk — moved or deleted since the last scan">⚠</span> ' : ''}${dupMark(t)}${esc(t.title || t.filename)}</span>` },
   { key: 'artist',       label: 'Artist',       cls: 'col-artist', render: t => t.artist       ? `<span class="tag-link" data-artist="${esc(t.artist)}">${esc(t.artist)}</span>` : '' },
   { key: 'album',        label: 'Album',        cls: 'col-album',  render: t => t.album        ? `<span class="tag-link" data-artist="${esc(t.artist||'')}" data-album="${esc(t.album)}">${esc(t.album)}</span>` : '' },
   { key: 'album_artist', label: 'Album Artist', cls: 'col-aa',     render: t => t.album_artist ? `<span class="tag-link" data-artist="${esc(t.album_artist)}">${esc(t.album_artist)}</span>` : '' },
