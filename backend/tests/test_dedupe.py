@@ -140,3 +140,25 @@ def test_list_rows_carry_the_duplicate_mark(client):
     assert all(t["duplicate"] is None for i, t in rows.items() if i not in (mp3, flac))
     client.patch("/api/config", json={"quality_off": ["duplicate_tracks"]})
     assert all(t["duplicate"] is None for t in client.get("/api/library/tracks").json()["tracks"])
+
+
+def test_keep_order_beats_quality(client, tmp_path):
+    sh, sd = str(tmp_path / "Shared"), str(tmp_path / "Side")
+    (tmp_path / "Shared").mkdir(); (tmp_path / "Side").mkdir()
+    client.patch("/api/config", json={"library_roots": [sh, sd], "duplicate_keep_libraries": [sh]})
+    side = _insert("Song", "Artist", fmt="flac", bitrate=900, directory=sd + "/A")
+    shared = _insert("Song", "Artist", fmt="mp3", bitrate=320, directory=sh + "/A")
+    g = client.get("/api/library/duplicates").json()
+    assert g["keep_libraries"] == [sh] and _groups(client) == [[shared, side]]
+    assert {t["id"]: t["library"] for t in g["groups"][0]["tracks"]} == {shared: sh, side: sd}
+    client.patch("/api/config", json={"duplicate_keep_libraries": []})
+    assert _groups(client) == [[side, shared]]
+
+
+def test_fuller_album_is_kept_and_mates_counted(client):
+    full = [_insert(t, "Artist", directory="/m/Full", album="LP") for t in ("Song", "Two", "Three")]
+    loose = _insert("Song", "Artist", fmt="flac", bitrate=900, directory="/m/Loose")
+    g = client.get("/api/library/duplicates").json()["groups"]
+    assert [[t["id"] for t in x["tracks"]] for x in g] == [[full[0], loose]]
+    by = {t["id"]: t for t in g[0]["tracks"]}
+    assert (by[full[0]]["album_mates"], by[loose]["album_mates"], by[loose]["album_key"]) == (3, 1, "")

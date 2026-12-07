@@ -157,6 +157,9 @@ export interface DuplicateTrack {
   id: number; title: string | null; artist: string | null; album: string | null; path: string; directory: string
   format: string; bitrate: number | null; sample_rate: number | null; size: number | null; duration: number | null
   read_only: boolean
+  library: string | null              // its library root
+  album_key: string                   // its folder + cleaned-up album ('' = none)
+  album_mates: number                 // tracks sharing that album_key, itself included
   likelihood: number | null                  // its best pair in the group, %
   evidence: Record<string, number>           // that pair's evidence: tags / musicbrainz / sound -> %
 }
@@ -238,6 +241,7 @@ export interface AppSettings {
   search_fields: string[]
   quality_off: string[]
   duplicate_min_likelihood: number   // Duplicate tracks: pairs at least this likely (%) count
+  duplicate_keep_libraries: string[] // ... and copies in these libraries are kept first, in order
   cover_folder_size: number
   browse_paths: Record<string, string[]>
   naming_replace_illegal: boolean
@@ -659,7 +663,7 @@ export const api = {
     historyParts: (id: number) => request<{ id: number; summary: string; parts: HistoryPart[] | null }>('GET', `/api/library/history/${id}`),
     undoPart: (id: number, trackId: number, field: string) =>
       request<{ undone: [number, string]; change_undone: boolean }>('POST', `/api/library/history/${id}/undo-part`, { track_id: trackId, field }),
-    duplicates: () => request<{ total: number; groups: DuplicateGroup[]; min_likelihood: number }>('GET', '/api/library/duplicates'),
+    duplicates: () => request<{ total: number; groups: DuplicateGroup[]; min_likelihood: number; keep_libraries: string[] }>('GET', '/api/library/duplicates'),
     fingerprints: () => request<{ tracks: number; fingerprinted: number; available: boolean }>('GET', '/api/library/fingerprints'),
     fingerprintAll: () => request<{ job_id: string | null; tracks: number }>('POST', '/api/library/fingerprints'),
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),
