@@ -65,6 +65,8 @@ export async function openDuplicates(onDone: () => Promise<void>, focus?: number
   if (focus != null || picked.size) total = groups.length
   if (!groups.length) { toast(picked.size ? 'None of the selected tracks has a duplicate' : 'No duplicates found', 'info'); return }
 
+  // Tracks come keeper-first (the usual ranking), so with several copies of
+  // one recording selected, the best-ranked selected one is kept.
   const keep = groups.map(g => (g.tracks.find(t => picked.has(t.id)) ?? g.tracks.find(t => !t.read_only) ?? g.tracks[0]).id)
   // Ticked group indexes: a ⧉-opened group, or the selected tracks' groups.
   const on = new Set<number>(focus != null || picked.size ? groups.keys() : [])
