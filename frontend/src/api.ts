@@ -153,10 +153,8 @@ export interface Album {
   staged: number                       // tracks with staged changes
 }
 
-export interface DuplicateTrack {
-  id: number; title: string | null; artist: string | null; album: string | null; path: string; directory: string
-  format: string; bitrate: number | null; sample_rate: number | null; size: number | null; duration: number | null
-  read_only: boolean
+/** A listed track (the list's own shape) plus what the duplicates dialog needs. */
+export interface DuplicateTrack extends Track {
   library: string | null              // its library root
   album_key: string                   // its folder + cleaned-up album ('' = none)
   album_mates: number                 // tracks sharing that album_key, itself included
