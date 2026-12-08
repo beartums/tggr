@@ -182,3 +182,15 @@ def test_a_song_or_two_on_a_compilation_does_not_join_albums(client):
     for t in ("Five", "Six", "Seven"):
         _insert(t, "Other", directory="/m/Hits", album="Hits")
     assert client.get("/api/library/duplicate-albums").json()["sets"] == []
+
+
+def test_albums_kept_as_both_stop_counting(client):
+    a = [_insert(t, "Artist", directory="/m/A", album="LP") for t in ("One", "Two")]
+    b = [_insert(t, "Artist", directory="/m/B", album="LP (Deluxe)") for t in ("One", "Two")]
+    s = client.get("/api/library/duplicate-albums").json()["sets"]
+    assert len(s) == 1 and sorted(s[0]["albums"][0]["folder_tracks"] + s[0]["albums"][1]["folder_tracks"]) == sorted(a + b)
+    assert client.post("/api/library/duplicate-albums/keep-both", json={"directories": ["/m/A", "/m/B"]}).status_code == 200
+    assert client.get("/api/library/duplicate-albums").json()["sets"] == []
+    assert _groups(client) == []
+    assert client.patch("/api/config", json={"duplicate_keep_both": []}).status_code == 200
+    assert len(_groups(client)) == 2

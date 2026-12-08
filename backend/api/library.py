@@ -531,6 +531,9 @@ def list_duplicate_albums():
         for i, k in key.items():
             if k:
                 members.setdefault(k, []).append(i)
+        by_dir: dict[str, list[int]] = {}
+        for i, r in rows.items():
+            by_dir.setdefault(r["directory"], []).append(i)
         wanted = [i for ks in sets for k in ks for i in members[k]]
         # The fields the dialog shows or rates (quality dot), not lyrics etc.
         keepf = ("id", "path", "filename", "directory", "format", "size", "bitrate", "sample_rate", "duration",
@@ -561,6 +564,8 @@ def list_duplicate_albums():
                 "highest_track": max(nums) if nums else None,
                 "discs": len({_num(t.get("disc_number")) or 1 for t in ts}),
                 "mb_album_id": mb_id, "release_tracks": sizes.get(mb_id) if mb_id else None,
+                # every track in its folder (Replace trashes the folder whole)
+                "folder_tracks": by_dir.get(ts[0]["directory"], []),
             })
 
         def rank(a):
@@ -574,6 +579,24 @@ def list_duplicate_albums():
         out.append({"albums": albums})
     out.sort(key=lambda s: -max(len(a["shared"]) for a in s["albums"]))
     return {"sets": out, "keep_libraries": order}
+
+
+class KeepBoth(BaseModel):
+    directories: list[str]
+
+
+@router.post("/duplicate-albums/keep-both")
+def keep_both_albums(req: KeepBoth):
+    """Mark these album folders as kept both: they stop counting as duplicates (reset: the ⚙)."""
+    from api.config import _load, _save
+    dirs = sorted({os.path.normpath(d) for d in req.directories})
+    if len(dirs) < 2:
+        raise HTTPException(400, "Pick two or more album folders")
+    s = _load()
+    if dirs not in s.duplicate_keep_both:
+        s.duplicate_keep_both = [*s.duplicate_keep_both, dirs]
+        _save(s)
+    return {"keep_both": s.duplicate_keep_both}
 
 
 class ReleaseSizes(BaseModel):

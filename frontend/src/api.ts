@@ -169,6 +169,7 @@ export interface DuplicateAlbum {
   shared: number[]                    // its tracks with a copy in another album of the set
   highest_track: number | null; discs: number
   mb_album_id: string | null; release_tracks: number | null   // that release's track count, once looked up
+  folder_tracks: number[]             // every track in its folder (Replace trashes the folder whole)
 }
 /** A listed track's duplicates (the ⧉ mark; core/duplicates.py info()). */
 export interface DuplicateMark {
@@ -248,6 +249,7 @@ export interface AppSettings {
   quality_off: string[]
   duplicate_min_likelihood: number   // Duplicate tracks: pairs at least this likely (%) count
   duplicate_keep_libraries: string[] // ... and copies in these libraries are kept first, in order
+  duplicate_keep_both: string[][]    // album folders kept as both: not duplicates of each other
   cover_folder_size: number
   browse_paths: Record<string, string[]>
   naming_replace_illegal: boolean
@@ -671,6 +673,7 @@ export const api = {
       request<{ undone: [number, string]; change_undone: boolean }>('POST', `/api/library/history/${id}/undo-part`, { track_id: trackId, field }),
     duplicates: () => request<{ total: number; groups: DuplicateGroup[]; min_likelihood: number; keep_libraries: string[] }>('GET', '/api/library/duplicates'),
     duplicateAlbums: () => request<{ sets: { albums: DuplicateAlbum[] }[]; keep_libraries: string[] }>('GET', '/api/library/duplicate-albums'),
+    keepBoth: (directories: string[]) => request<{ keep_both: string[][] }>('POST', '/api/library/duplicate-albums/keep-both', { directories }),
     releaseSizes: (ids: string[]) => request<Record<string, number | null>>('POST', '/api/library/release-sizes', { ids }),
     fingerprints: () => request<{ tracks: number; fingerprinted: number; available: boolean }>('GET', '/api/library/fingerprints'),
     fingerprintAll: () => request<{ job_id: string | null; tracks: number }>('POST', '/api/library/fingerprints'),

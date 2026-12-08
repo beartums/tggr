@@ -90,6 +90,8 @@ class AppSettings(BaseModel):
     duplicate_min_likelihood: int = 60
     # ... and copies in these libraries are kept first, in this order (the rest after).
     duplicate_keep_libraries: list[str] = []
+    # ... and albums (their folders) kept as both: their tracks aren't duplicates of each other.
+    duplicate_keep_both: list[list[str]] = []
     # Tags panel: each tag's values open to the next tag in its list, and so on.
     browse_paths: dict[str, list[str]] = {"artist": ["album"], "album_artist": ["album"]}
     # Characters in tag values -> names (core/naming.py), as Lidarr's Media Management:
@@ -388,6 +390,8 @@ def update_settings(update: AppSettings):
         sent["groups"] = _check_groups(update.groups)
     if "browse_paths" in sent:
         sent["browse_paths"] = _check_browse_paths(update.browse_paths)
+    if "duplicate_keep_both" in sent:
+        sent["duplicate_keep_both"] = [sorted({os.path.normpath(d) for d in ds}) for ds in sent["duplicate_keep_both"] if len(set(ds)) > 1]
     if "layout_libraries" in sent:
         sent["layout_libraries"] = sorted({os.path.normpath(p) for p in sent["layout_libraries"]})
     for k in ("navidrome_folders", "ma_folders"):

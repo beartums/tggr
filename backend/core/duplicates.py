@@ -174,6 +174,23 @@ def keep_order() -> list[str]:
         return []
 
 
+def keep_both() -> list[list[str]]:
+    """Album folders kept as both (Compare albums): not duplicates of each other."""
+    try:
+        from api.config import _load
+        return [[os.path.normpath(d) for d in ds] for ds in _load().duplicate_keep_both]
+    except Exception:
+        return []
+
+
+def _both_index(sets: list[list[str]]) -> dict[str, set[int]]:
+    idx: dict[str, set[int]] = {}
+    for i, ds in enumerate(sets):
+        for d in ds:
+            idx.setdefault(d, set()).add(i)
+    return idx
+
+
 def library_of(directory: str, roots: list[str]) -> str | None:
     """The library root holding this folder (the longest that matches)."""
     hit = None
@@ -260,11 +277,15 @@ def scored(conn, min_pct: int | None = None) -> tuple[list[list[int]], dict[int,
             x = parent[x]
         return x
 
+    both = _both_index(keep_both())
     best: dict[int, dict] = {}
     for (a, b), kinds in ev.items():
         pct = likelihood(kinds)
         if pct < floor or a not in rows or b not in rows:
             continue
+        da, db_ = rows[a]["directory"], rows[b]["directory"]
+        if da != db_ and both.get(da, set()) & both.get(db_, set()):
+            continue                 # albums kept as both
         parent.setdefault(a, a)
         parent.setdefault(b, b)
         parent[find(b)] = find(a)
@@ -299,7 +320,8 @@ def albums(conn) -> list[list[str]]:
         k = (norm_title(r["album"]), norm_artist(r["aa"]))
         if k[0]:
             seen.setdefault(k, set()).add(r["directory"])
-    return [sorted(d) for d in seen.values() if len(d) > 1]
+    kept = [set(ds) for ds in keep_both()]
+    return [sorted(d) for d in seen.values() if len(d) > 1 and not any(d <= k for k in kept)]
 
 
 # Last computed: track id -> its group's position; folder -> its album group's.
@@ -317,7 +339,7 @@ def refresh(conn) -> None:
     global _rank, _folders, _state, _groups, _best
     from core.config import settings
     floor = minimum()
-    state = (str(settings.config_dir), floor, tuple(keep_order()), *conn.execute(
+    state = (str(settings.config_dir), floor, tuple(keep_order()), repr(keep_both()), *conn.execute(
         "SELECT (SELECT COUNT(*) FROM tracks), (SELECT MAX(COALESCE(tagged_at, 0)) FROM tracks), "
         "(SELECT MAX(scanned_at) FROM tracks), (SELECT COUNT(*) FROM fingerprints), (SELECT TOTAL(mtime) FROM fingerprints), "
         "(SELECT COALESCE(SUM(id), 0) FROM tracks)").fetchone())
