@@ -501,6 +501,8 @@ async function openDuplicateSettings() {
   let s: AppSettings, libs: { path: string; name: string }[]
   try { [s, libs] = await Promise.all([api.settings.get(), api.settings.libraries()]) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
   const keep = (s.duplicate_keep_libraries ?? []).filter(p => libs.some(l => l.path === p))
+  const both = s.duplicate_keep_both ?? []
+  const dropBoth = new Set<number>()            // staged: forgotten on Save
   const overlay = document.createElement('div')
   overlay.className = 'modal-overlay'
   overlay.innerHTML = `
@@ -514,6 +516,9 @@ async function openDuplicateSettings() {
       <div class="vs-row"><span>Keep copies in these libraries first</span></div>
       <div class="vs-libs" id="vs-libs"></div>
       <div class="al-dim vs-help">Press a library to keep its copies over the others' (a Lidarr root belongs first: Lidarr re-fetches what goes missing there). Then the copy in the fuller album, then quality.</div>
+      <div class="vs-row"><span>Albums kept as both</span>
+        <button type="button" class="btn btn-link btn-sm" id="vs-both-all" ${both.length ? '' : 'disabled'} title="Forget them all (on Save): they count as duplicates again">reset all</button></div>
+      <div class="vs-both" id="vs-both"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="vs-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="vs-save">Save</button>
@@ -539,13 +544,31 @@ async function openDuplicateSettings() {
     renderLibs()
   })
   renderLibs()
+  const renderBoth = () => {
+    q('#vs-both').innerHTML = both.length ? both.map((ds, i) => {
+      const off = dropBoth.has(i)
+      return `<div class="vs-both-row${off ? ' vs-both-off' : ''}" title="${esc(ds.join('\n'))}">
+        <span>${ds.map(d => esc(d.split('/').filter(Boolean).slice(-2).join('/'))).join(' <span class="al-dim">↔</span> ')}</span>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" data-both="${i}" aria-pressed="${off}" title="${off ? 'Keep it as both' : 'Forget (on Save): they count as duplicates again'}">${off ? '↺' : '✕'}</button></div>`
+    }).join('') : '<div class="al-dim vs-help">None: Compare albums → Keep both adds them.</div>'
+  }
+  q('#vs-both').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-both]')
+    if (!b) return
+    const i = Number(b.dataset.both)
+    if (dropBoth.has(i)) dropBoth.delete(i); else dropBoth.add(i)
+    renderBoth()
+  })
+  q('#vs-both-all').addEventListener('click', () => { both.forEach((_, i) => dropBoth.add(i)); renderBoth() })
+  renderBoth()
   const close = () => overlay.remove()
   overlay.addEventListener('click', e => { if (e.target === overlay) close() })
   q('#vs-cancel').addEventListener('click', close)
   q('#vs-save').addEventListener('click', async () => {
     const n = Math.round(Number(q<HTMLInputElement>('#vs-dup-min').value))
     if (!(n >= 1 && n <= 99)) { toast('Pick 1–99%', 'error'); return }
-    try { await api.settings.update({ duplicate_min_likelihood: n, duplicate_keep_libraries: keep }) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
+    try { await api.settings.update({ duplicate_min_likelihood: n, duplicate_keep_libraries: keep,
+      ...(dropBoth.size ? { duplicate_keep_both: both.filter((_, i) => !dropBoth.has(i)) } : {}) }) } catch (e) { toast(`Failed: ${errText(e)}`, 'error'); return }
     close()
     state.qualityIssues = null
     state.offset = 0

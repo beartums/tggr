@@ -2180,3 +2180,7 @@ button.scan-status[hidden] { display: none; }
 /* Compare duplicate albums (albumcompare.ts) */
 .ac-ok { color: var(--success, #3a9d5d); margin-left: 3px; }
 .ac-table tr.ac-other:not(.dup-off) td { color: var(--text-muted); }
+.vs-both { display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; font-size: 12px; }
+.vs-both-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vs-both-off span { text-decoration: line-through; opacity: .5; }
+.ac-move { font-size: 11px; padding: 1px 6px; }
