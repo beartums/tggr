@@ -201,6 +201,35 @@ def placement(rows) -> tuple[dict[int, str | None], dict[str, int]]:
     return lib, mates
 
 
+def album_sets(groups: list[list[int]], key: dict[int, str], sizes: dict[str, int]) -> list[list[str]]:
+    """
+    Albums (album_key) that duplicate each other, two or more each: two are
+    joined when at least half the smaller one's tracks have a copy in the
+    other, so a compilation sharing a song or two doesn't chain unrelated
+    albums together.
+    """
+    shared: dict[tuple[str, str], int] = {}
+    for g in groups:
+        ks = sorted({key[t] for t in g if key.get(t)})
+        for i, a in enumerate(ks):
+            for b in ks[i + 1:]:
+                shared[(a, b)] = shared.get((a, b), 0) + 1
+    parent: dict[str, str] = {}
+
+    def find(a: str) -> str:
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for (a, b), n in shared.items():
+        if n * 2 >= min(sizes.get(a, 1), sizes.get(b, 1)):
+            parent[find(b)] = find(a)
+    sets: dict[str, list[str]] = {}
+    for k in parent:
+        sets.setdefault(find(k), []).append(k)
+    return [sorted(v) for v in sets.values() if len(v) > 1]
+
+
 def minimum() -> int:
     """The threshold setting (Duplicate tracks ⚙)."""
     try:

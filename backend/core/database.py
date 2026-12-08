@@ -287,6 +287,13 @@ def init_db() -> None:
 
             -- Albums looked up on MusicBrainz with nothing right found, per track:
             -- status 'missing'. Only counts while the track has no mb_album_id.
+            -- A MusicBrainz release's track count (the duplicate albums dialog).
+            CREATE TABLE IF NOT EXISTS mb_release_sizes (
+                mb_album_id TEXT PRIMARY KEY,
+                tracks      INTEGER,
+                at          REAL NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS mb_lookups (
                 track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
                 status   TEXT NOT NULL,
