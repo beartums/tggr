@@ -162,3 +162,23 @@ def test_fuller_album_is_kept_and_mates_counted(client):
     assert [[t["id"] for t in x["tracks"]] for x in g] == [[full[0], loose]]
     by = {t["id"]: t for t in g[0]["tracks"]}
     assert (by[full[0]]["album_mates"], by[loose]["album_mates"], by[loose]["album_key"]) == (3, 1, "")
+
+
+def test_duplicate_albums_compared_side_by_side(client):
+    lp = [_insert(t, "Artist", directory="/m/LP", album="LP") for t in ("One", "Two", "Three")]
+    ep = [_insert(t, "Artist", fmt="flac", bitrate=900, directory="/m/EP", album="EP") for t in ("One", "Two")]
+    _insert("Solo", "Other", directory="/m/Solo", album="Solo")
+    s = client.get("/api/library/duplicate-albums").json()["sets"]
+    assert len(s) == 1
+    lp_a, ep_a = s[0]["albums"]                                             # more tracks ranks first
+    assert sorted(t["id"] for t in lp_a["tracks"]) == lp and sorted(lp_a["shared"]) == sorted(lp[:2])
+    assert sorted(ep_a["shared"]) == sorted(ep) and ep_a["release_tracks"] is None
+
+
+def test_a_song_or_two_on_a_compilation_does_not_join_albums(client):
+    for t in ("One", "Two", "Three", "Four"):
+        _insert(t, "Artist", directory="/m/LP", album="LP")
+    _insert("One", "Artist", directory="/m/Hits", album="Hits")
+    for t in ("Five", "Six", "Seven"):
+        _insert(t, "Other", directory="/m/Hits", album="Hits")
+    assert client.get("/api/library/duplicate-albums").json()["sets"] == []

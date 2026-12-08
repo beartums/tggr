@@ -2176,3 +2176,7 @@ button.scan-status[hidden] { display: none; }
   .wf-rep-btns { flex-direction: row; padding: 0 0 6px; }
   .wf-runs th:nth-child(5), .wf-runs td:nth-child(5) { display: none; }
 }
+
+/* Compare duplicate albums (albumcompare.ts) */
+.ac-ok { color: var(--success, #3a9d5d); margin-left: 3px; }
+.ac-table tr.ac-other:not(.dup-off) td { color: var(--text-muted); }

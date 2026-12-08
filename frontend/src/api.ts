@@ -162,6 +162,14 @@ export interface DuplicateTrack extends Track {
   evidence: Record<string, number>           // that pair's evidence: tags / musicbrainz / sound -> %
 }
 export interface DuplicateGroup { tracks: DuplicateTrack[]; likelihood: number }   // keeper first
+/** One album in a set of albums sharing duplicate tracks (GET /duplicate-albums). */
+export interface DuplicateAlbum {
+  key: string; directory: string; album: string | null; album_artist: string | null; library: string | null
+  tracks: Track[]                     // the list's shape, by disc + track #
+  shared: number[]                    // its tracks with a copy in another album of the set
+  highest_track: number | null; discs: number
+  mb_album_id: string | null; release_tracks: number | null   // that release's track count, once looked up
+}
 /** A listed track's duplicates (the ⧉ mark; core/duplicates.py info()). */
 export interface DuplicateMark {
   pct: number; kinds: Record<string, number>; keeper: boolean
@@ -662,6 +670,8 @@ export const api = {
     undoPart: (id: number, trackId: number, field: string) =>
       request<{ undone: [number, string]; change_undone: boolean }>('POST', `/api/library/history/${id}/undo-part`, { track_id: trackId, field }),
     duplicates: () => request<{ total: number; groups: DuplicateGroup[]; min_likelihood: number; keep_libraries: string[] }>('GET', '/api/library/duplicates'),
+    duplicateAlbums: () => request<{ sets: { albums: DuplicateAlbum[] }[]; keep_libraries: string[] }>('GET', '/api/library/duplicate-albums'),
+    releaseSizes: (ids: string[]) => request<Record<string, number | null>>('POST', '/api/library/release-sizes', { ids }),
     fingerprints: () => request<{ tracks: number; fingerprinted: number; available: boolean }>('GET', '/api/library/fingerprints'),
     fingerprintAll: () => request<{ job_id: string | null; tracks: number }>('POST', '/api/library/fingerprints'),
     trashInfo: () => request<{ count: number; bytes: number }>('GET', '/api/library/trash'),

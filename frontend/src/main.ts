@@ -29,6 +29,7 @@ import { openMbAlbum } from './mbalbum'
 import { openMbAlbums } from './mbbulk'
 import { openLyrics } from './lyricsdialog'
 import { openDuplicates } from './duplicates'
+import { openAlbumCompare } from './albumcompare'
 import { openLyricsSearch } from './lyricssearch'
 import { openFindReplace } from './findreplace'
 import { shapeSettings, setPill, snapshotSettings, changedSections, sectionName } from './settingslayout'
@@ -2356,6 +2357,7 @@ autoFixBtn.addEventListener('click', async () => {
 
 const fixAllBtn      = document.getElementById('fix-all-btn') as HTMLButtonElement
 const dedupeBtn      = document.getElementById('dedupe-btn') as HTMLButtonElement
+const albumsBtn      = document.getElementById('albums-btn') as HTMLButtonElement
 const refileBtn      = document.getElementById('refile-btn') as HTMLButtonElement
 const qualityToolbar = document.getElementById('quality-toolbar') as HTMLElement
 
@@ -2367,6 +2369,7 @@ const afterDedupe = async () => {
 }
 // With tracks selected: only their groups, those copies kept.
 dedupeBtn.addEventListener('click', () => openDuplicates(afterDedupe, undefined, [...state.selectedIds]))
+albumsBtn.addEventListener('click', () => openAlbumCompare(afterDedupe))
 
 // "Missing lyrics" view: look up the selection, or every track listed, in the
 // background (Settings → Background); what's found is staged for review.
@@ -4152,10 +4155,10 @@ function showIssueToolbar() {
   const isLayout = state.selectedIssue === 'not_in_layout'
   const isLyrics = state.selectedIssue === 'missing_lyrics'
   dedupeBtn.hidden = !isDupes
+  albumsBtn.hidden = !isDupes && !isDupAlbums
   refileBtn.hidden = !isLayout
   lyricsLookupBtn.hidden = !isLyrics
   fixAllBtn.hidden = isDupes || isDupAlbums || isLayout || isLyrics
-  qualityToolbar.hidden ||= isDupAlbums
 }
 
 document.getElementById('close-editor')!.addEventListener('click', () => {

@@ -43,6 +43,13 @@ export function qualityTitle(t: Track): string {
   return `${m.some(c => c.poor) ? 'Poor' : 'Fair'}: no ${m.map(c => c.label).join(', ')}`
 }
 
+/** {check: tracks failing it} for these tracks, the shape albumQuality takes. */
+export function qualityCounts(ts: Track[]): Record<string, number> {
+  const q: Record<string, number> = {}
+  for (const t of ts) for (const c of dotMissing(t)) q[c.key] = (q[c.key] ?? 0) + 1
+  return q
+}
+
 /** An album's dot: its worst track's rating, from {check: tracks failing it}. */
 export function albumQuality(q: Record<string, number>, tracks: number): { rating: 'good' | 'fair' | 'poor'; title: string; failing: number } {
   const m = DOT_CHECKS.filter(c => !dotOff.has(c.key) && (q[c.key] ?? 0) > 0)

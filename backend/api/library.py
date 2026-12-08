@@ -504,6 +504,104 @@ def list_duplicates(limit: int = Query(5000, le=20000)):
             "keep_libraries": duplicates.keep_order()}
 
 
+def _num(v) -> int | None:
+    m = re.match(r"\s*(\d+)", str(v or ""))
+    return int(m.group(1)) if m else None
+
+
+@router.get("/duplicate-albums")
+def list_duplicate_albums():
+    """
+    Albums that share duplicate tracks, side by side: each album's tracks (the
+    list's shape, for the quality dot), which of them have a copy in another
+    album of the set, its highest track # and discs, its MusicBrainz release
+    and that release's track count when already looked up (POST
+    /release-sizes fills the rest). Each set comes with a suggested keeper:
+    a kept-first library, then complete against the release, then more
+    tracks, lossless, bitrate.
+    """
+    from collections import Counter
+    with db() as conn:
+        groups, _ = duplicates.scored(conn)
+        rows = {r["id"]: r for r in conn.execute("SELECT id, directory, album FROM tracks")}
+        lib, _m = duplicates.placement(rows.values())
+        key = {i: duplicates.album_key(r) for i, r in rows.items()}
+        sets = duplicates.album_sets(groups, key, _m)
+        members: dict[str, list[int]] = {}
+        for i, k in key.items():
+            if k:
+                members.setdefault(k, []).append(i)
+        wanted = [i for ks in sets for k in ks for i in members[k]]
+        # The fields the dialog shows or rates (quality dot), not lyrics etc.
+        keepf = ("id", "path", "filename", "directory", "format", "size", "bitrate", "sample_rate", "duration",
+                 "title", "artist", "album", "album_artist", "year", "genre", "track_number", "disc_number",
+                 "mb_album_id", "mb_release_group_id", "mb_track_id", "mb_release_track_id",
+                 "has_cover", "folder_cover", "quality_off", "read_only")
+        full = {t["id"]: {f: t.get(f) for f in keepf} for t in _tracks(conn, _rows_chunked(conn, wanted))}
+        sizes = {r["mb_album_id"]: r["tracks"] for r in conn.execute("SELECT mb_album_id, tracks FROM mb_release_sizes")}
+    dup_of: dict[int, set[str]] = {}
+    for g in groups:
+        for t in g:
+            dup_of.setdefault(t, set()).update(key.get(o, "") for o in g if o != t)
+    order = duplicates.keep_order()
+    out = []
+    for ks in sets:
+        albums = []
+        for k in ks:
+            ts = sorted((full[i] for i in members[k]), key=lambda t: (_num(t.get("disc_number")) or 1, _num(t.get("track_number")) or 0, t["filename"]))
+            others = set(ks) - {k}
+            mb = Counter(t.get("mb_album_id") for t in ts if t.get("mb_album_id")).most_common(1)
+            mb_id = mb[0][0] if mb else None
+            nums = [n for n in (_num(t.get("track_number")) for t in ts) if n]
+            albums.append({
+                "key": k, "directory": ts[0]["directory"], "album": ts[0].get("album"),
+                "album_artist": ts[0].get("album_artist") or ts[0].get("artist"),
+                "library": lib.get(ts[0]["id"]), "tracks": ts,
+                "shared": [t["id"] for t in ts if dup_of.get(t["id"], set()) & others],
+                "highest_track": max(nums) if nums else None,
+                "discs": len({_num(t.get("disc_number")) or 1 for t in ts}),
+                "mb_album_id": mb_id, "release_tracks": sizes.get(mb_id) if mb_id else None,
+            })
+
+        def rank(a):
+            pos = order.index(a["library"]) if a["library"] in order else len(order)
+            ts = a["tracks"]
+            complete = a["release_tracks"] is not None and len(ts) >= a["release_tracks"]
+            lossless = sum(1 for t in ts if (t.get("format") or "").lower() in duplicates.LOSSLESS) / len(ts)
+            rate = sum(t.get("bitrate") or 0 for t in ts) / len(ts)
+            return (-pos, complete, len(ts), lossless, rate)
+        albums.sort(key=rank, reverse=True)
+        out.append({"albums": albums})
+    out.sort(key=lambda s: -max(len(a["shared"]) for a in s["albums"]))
+    return {"sets": out, "keep_libraries": order}
+
+
+class ReleaseSizes(BaseModel):
+    ids: list[str]
+
+
+@router.post("/release-sizes")
+def release_sizes(req: ReleaseSizes):
+    """Track counts of these MusicBrainz releases (looked up once, then cached; at most 10 a call)."""
+    import time
+    from core.providers import musicbrainz as mbp
+    out: dict[str, int | None] = {}
+    with db() as conn:
+        known = {r["mb_album_id"]: r["tracks"] for r in conn.execute(
+            f"SELECT mb_album_id, tracks FROM mb_release_sizes WHERE mb_album_id IN ({','.join('?' * len(req.ids[:10]))})", req.ids[:10])} if req.ids else {}
+    for mb_id in req.ids[:10]:
+        if mb_id in known:
+            out[mb_id] = known[mb_id]
+            continue
+        rel = mbp.get_release(mb_id) if re.fullmatch(r"[0-9a-f-]{36}", mb_id) else None
+        n = len(rel["tracks"]) if rel else None
+        out[mb_id] = n
+        if rel:
+            with db() as conn:
+                conn.execute("INSERT OR REPLACE INTO mb_release_sizes VALUES (?, ?, ?)", (mb_id, n, time.time()))
+    return out
+
+
 @router.post("/fingerprints")
 def start_fingerprints(background_tasks: BackgroundTasks):
     """Fingerprint every track not done yet (duplicates by sound), in the background."""
