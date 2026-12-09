@@ -7,6 +7,12 @@
   browser apart from the track list's. In the album view the Columns menu lists
   the album columns (Album, Artist, Tracks, Discs, Year, Genre, Format, Folder)
   instead of the track columns, and it is hidden for album tiles.
+- **Fill album tags…** (Tags menu): within each folder of the selection, copies
+  album, album artist, year, genre, label, compilation and the MusicBrainz
+  album IDs from the tracks that have them to the tracks where they are empty.
+  Never overwrites. Where tracks disagree, the most common value is used and
+  the others can be picked; click a tag's name to leave it out. Staged as one
+  step.
 - **Aurral** (Settings → Integrations): tggr asks Aurral for a quick library
   scan after it changes files, batched with the Navidrome and Music Assistant
   rescans. Aurral's folder watch can't see changes made over NFS from another

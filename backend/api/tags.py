@@ -777,3 +777,75 @@ def merge_albums(req: AlbumMerge):
                 staging.stage(conn, x["row"], new_path=x["new_path"], step=step)
         res = _finish(conn, step, [x["row"]["id"] for x in p["plan"]])
     return {**out, **res, "errors": res.get("errors", [])}
+
+
+# ─── Fill album tags ───────────────────────────────────────────────────────────
+# Some tracks of an album carry its album-level tags and others don't (and
+# MusicBrainz has nothing to fill them from). Within each folder of the
+# selection, copy each album-level tag from the tracks that have it to the ones
+# where it is EMPTY. Never overwrites. Where the tracks disagree, the most
+# common value is offered and the others are listed to pick from.
+
+FILL_FIELDS = ("album", "album_artist", "year", "genre", "label", "compilation",
+               "mb_album_id", "mb_album_artist_id", "mb_release_group_id")
+
+
+class AlbumFill(BaseModel):
+    track_ids: list[int]
+    # "<directory>\n<field>" -> chosen value; absent = the most common one
+    choices: dict[str, str] = {}
+    # "<directory>\n<field>" rows the user switched off
+    skip: list[str] = []
+    preview: bool = True
+
+
+def _fill_plan(conn, req: AlbumFill) -> dict:
+    rows = _rows(conn, req.track_ids)
+    entries = staging.load(conn, [r["id"] for r in rows])
+    folders: dict[str, list] = {}
+    for row in rows:
+        folders.setdefault(row["directory"], []).append((row, staging.effective(row, entries.get(row["id"]))))
+    out, per_track = [], {}
+    for directory in sorted(folders, key=str.casefold):
+        tracks = folders[directory]
+        for field in FILL_FIELDS:
+            counts: dict[str, int] = {}
+            empty = []
+            for row, eff in tracks:
+                v = (eff.get(field) or "").strip()
+                if v:
+                    counts[v] = counts.get(v, 0) + 1
+                else:
+                    empty.append(row)
+            if not counts or not empty:
+                continue
+            ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].casefold()))
+            key = f"{directory}\n{field}"
+            value = req.choices.get(key) if req.choices.get(key) in counts else ranked[0][0]
+            on = key not in req.skip
+            out.append({"key": key, "directory": directory, "field": field, "value": value,
+                        "values": [{"value": v, "count": n} for v, n in ranked],
+                        "fill": len(empty), "of": len(tracks), "on": on})
+            if on:
+                for row in empty:
+                    per_track.setdefault(row["id"], (row, {}))[1][field] = value
+    return {"rows": out, "plan": list(per_track.values())}
+
+
+@router.post("/fill-album")
+def fill_album(req: AlbumFill):
+    """
+    Copy album-level tags (album, album artist, year, genre, label, compilation,
+    MusicBrainz album IDs) within each folder from the tracks that have them to
+    the tracks where they are empty. Preview, or stage it all as one step.
+    """
+    with db() as conn:
+        p = _fill_plan(conn, req)
+        out = {"rows": p["rows"], "tracks": len(p["plan"])}
+        if req.preview or not p["plan"]:
+            return out
+        step = staging.Step(conn, f"Fill album tags on {len(p['plan'])} tracks")
+        for row, tags in p["plan"]:
+            staging.stage_edit(conn, row, tags, step)
+        res = _finish(conn, step, [row["id"] for row, _ in p["plan"]])
+    return {**out, **res, "errors": res.get("errors", [])}
