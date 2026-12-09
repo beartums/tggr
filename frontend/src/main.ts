@@ -43,6 +43,7 @@ import { renderLogs, stopLogs, wireLogs } from './logs'
 import { wirePathDiff } from './pathdiff'
 import { initFilterBar, filterParams, filtersActive, refreshFormats, refreshGroups, filtersKey, setFiltersFromKey, setRetryDays } from './filterbar'
 import { ICON } from './icons'
+import { initEditorFields, markEditorFields } from './editorfields'
 import { initGridEdit, gridView, gridCell, gridBeforeRender, gridAfterRender, gridActive, gridCommit, gridConfirmLeave } from './gridedit'
 
 // ─── Layout ───────────────────────────────────────────────────────────────────
@@ -61,6 +62,7 @@ const trackLoading   = document.getElementById('track-loading')!
 const trackCount     = document.getElementById('track-count')!
 const tagEditor      = document.getElementById('tag-editor')!
 const tagForm        = document.getElementById('tag-form') as HTMLFormElement
+initEditorFields(tagForm)
 
 // Session expired (auth proxy redirecting to sign-in): stop the pollers'
 // error spam and offer one way out.
@@ -1923,6 +1925,7 @@ function populateForm(tracks: Track[]) {
   delete cb.dataset.dirty
   cb.dataset.filled = cb.indeterminate ? 'mixed' : String(cb.checked)
   applyEditorRules()
+  markEditorFields(tracks)
   renderSourceChips(document.getElementById('source-chips')!, tracks, async () => {
     state.qualityIssues = null
     if (state.sidebarMode === 'quality') renderQualityPanel()
@@ -1951,7 +1954,7 @@ function applyEditorRules() {
     const label = el?.closest<HTMLElement>('.field-label')
     if (!el || !label) continue
     const trackOnly = album && TRACK_ONLY.has(field)
-    label.hidden = trackOnly
+    ;(label.closest<HTMLElement>('.fld') ?? label).hidden = trackOnly
     const chips = valueChips.get(field as ChipField)
     const lock = n > 1 && !trackOnly && (el.dataset.mixed === '1' || (album && ALBUM_LOCKED.has(field)))
     setFieldLock(label, el, chips, lock, `Locked: anything you enter here replaces the ${fieldName(field)} on all ${plural(n, 'track')}. Click the lock to edit.`)
@@ -1981,7 +1984,7 @@ const albumNote = document.createElement('div')
 albumNote.className = 'editor-album-note'
 albumNote.hidden = true
 albumNote.textContent = 'Title, track #, disc #, BPM, comment and lyrics differ by track. Open the album or switch to the track list to edit them.'
-compilationCheckbox().closest('label')!.after(albumNote)
+compilationCheckbox().closest('.fld')!.after(albumNote)
 
 // One album: what its CD rip recorded, and the MusicBrainz links that use it.
 const cdBox = document.createElement('div')
@@ -2095,9 +2098,12 @@ async function runLookup() {
       return
     }
 
+    const cur = state.tracks.find(t => t.id === trackId)
     for (const r of results) {
       const li = document.createElement('li')
       li.className = 'lookup-result'
+      // MusicBrainz IDs this result would replace (the track has others).
+      const replaced = cur ? LOOKUP_IDS.filter(k => cur[k] && r[k] && cur[k] !== r[k]) : []
       const pct = Math.round(r.score * 100)
       const scoreClass = pct >= 90 ? 'score-high' : pct >= 70 ? 'score-mid' : 'score-low'
       const sourceBadge = renderSourceBadge(r.source)
@@ -2112,7 +2118,7 @@ async function runLookup() {
         ${thumbHtml}
         <span class="lookup-score ${scoreClass}">${pct}%</span>
         <span class="lookup-info">
-          <span class="lookup-track-title">${esc(r.title || '(unknown)')} ${sourceBadge}</span>
+          <span class="lookup-track-title">${esc(r.title || '(unknown)')} ${sourceBadge}${r.tagged ? ' <span class="mb-badge" title="The recording and release this track is already tagged with">tagged</span>' : ''}${replaced.length ? ` <span class="mbid-chip" title="${esc('Replaces MusicBrainz IDs it already has:\n' + replaced.map(k => `${k.replace(/^mb_|_id$/g, '').replace('_', ' ')}: ${cur![k]} → ${r[k]}`).join('\n'))}">⚠ IDs</span>` : ''}</span>
           <span class="lookup-meta">${esc(r.artist || '')}${r.album ? ' · ' + esc(r.album) : ''}${r.year ? ' · ' + esc(r.year) : ''} ${editionsBtn}</span>
         </span>
       `
@@ -2130,6 +2136,8 @@ async function runLookup() {
     lookupBtn.textContent = 'Lookup'
   }
 }
+
+const LOOKUP_IDS = ['mb_track_id', 'mb_artist_id', 'mb_album_id', 'mb_album_artist_id'] as const
 
 function applyLookupResult(r: LookupResult) {
   const fields: (keyof LookupResult)[] = ['title', 'artist', 'album', 'album_artist', 'year', 'track_number', 'disc_number']
@@ -2260,13 +2268,17 @@ function showFixConfirmation(proposals: FixProposal[], onConfirm: (p: FixProposa
     const rows = FIX_FIELDS
       .filter(f => f.ids ? f.ids.some(k => k in p.update) : p.update[f.key] != null)
       .map(f => {
-        const proposed = f.ids ? f.ids.filter(k => k in p.update && !Object.entries(ID_OF).some(([t, id]) => id === k && rowOff(pi, t))).map(k => k.replace(/^mb_|_id$/g, '').replace('_', ' ')).join(', ') : p.update[f.key]
+        const ids = f.ids ? f.ids.filter(k => k in p.update && !Object.entries(ID_OF).some(([t, id]) => id === k && rowOff(pi, t))) : []
+        const had = (k: string) => (p.track as unknown as Record<string, string | null>)[k] ?? ''
+        const replaced = ids.filter(k => had(k))
+        const proposed = f.ids ? ids.map(k => k.replace(/^mb_|_id$/g, '').replace('_', ' ')).join(', ') : p.update[f.key]
         const current  = f.ids ? '' : (p.track[f.key as keyof Track] as string | null) ?? ''
+        const idTip = replaced.map(k => `${k.replace(/^mb_|_id$/g, '').replace('_', ' ')}: ${had(k)} → ${p.update[k]}`).join('\n')
         const isOff = rowOff(pi, f.key)
         const tip = off.has(f.key) ? 'Left out of every track (switch above)' : isOff ? 'Click to write this' : 'Click to leave this out'
         return `<tr data-row="${f.key}" class="fix-row${isOff ? ' fix-row-off' : ''}${off.has(f.key) ? ' fix-row-locked' : ''}" title="${tip}">
           <td class="fix-col-field">${esc(f.label)}</td>
-          <td class="fix-col-current">${f.ids ? '' : current ? esc(current) : '<span class="fix-empty">empty</span>'}</td>
+          <td class="fix-col-current">${f.ids ? (replaced.length ? `<span class="mbid-chip" title="${esc('Replaces MusicBrainz IDs it already has:\n' + idTip)}">⚠ replaces ${replaced.length}</span>` : '<span class="fix-empty">added</span>') : current ? esc(current) : '<span class="fix-empty">empty</span>'}</td>
           <td class="fix-col-arrow">→</td>
           <td class="fix-col-proposed">${f.key === 'genre'
             ? splitG(proposed).map(g => `<button type="button" class="mbb-chip ${offGenres[pi].has(g) ? 'mbb-off' : 'mbb-new'}" data-genre="${esc(g)}" title="Click to leave this genre out">${esc(g)}</button>`).join(' ')

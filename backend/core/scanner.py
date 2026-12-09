@@ -44,7 +44,8 @@ def _excluded(path: str, patterns: list[str]) -> bool:
 #   1: multi-value tags keep every value ("; "-joined), not just the first.
 #   2: embedded cover art: has_cover, its size in px and bytes.
 #   3: MusicBrainz IDs (they were written, never read back).
-READER_VERSION = 3
+#   4: MP3 comments (EasyID3 had no "comment" key).
+READER_VERSION = 4
 
 
 _UPSERT = """

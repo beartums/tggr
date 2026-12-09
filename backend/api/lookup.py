@@ -51,6 +51,27 @@ async def search_track(track_id: int):
     if not row:
         raise HTTPException(404, "Track not found")
 
+    tagged = await _tagged_recording(row)
+    found = await _search_track(row)
+    if tagged:
+        found = [tagged] + [r for r in found if not (r.get("mb_track_id") == tagged["mb_track_id"]
+                                                     and r.get("mb_album_id") == tagged["mb_album_id"])]
+    return found
+
+
+async def _tagged_recording(row) -> dict | None:
+    """The recording (and release) the track is already tagged with, as a result
+    marked "tagged": MusicBrainz IDs first, before any fingerprint or search."""
+    rec = row["mb_track_id"]
+    if not rec or not _UUID_RE.match(rec):
+        return None
+    r = await _mb.lookup_by_id(rec, prefer_release=row["mb_album_id"], prefer_album=_real(row["album"]))
+    if not r:
+        return None
+    return {**{k: v for k, v in dataclasses.asdict(r).items() if k != "raw"}, "tagged": True}
+
+
+async def _search_track(row) -> list[dict]:
     acoustid_key = _acoustid_key()
     if acoustid_key:
         if not shutil.which("fpcalc"):
@@ -247,6 +268,24 @@ async def _pinned(req: "AlbumSearch", tracks: list[dict]) -> list[dict]:
         for c in await asyncio.to_thread(mbp.releases_by_discid, disc):
             if all(c["mb_album_id"] != o["mb_album_id"] for o in out):
                 out.append({**c, "by_disc_id": True})
+    # MusicBrainz IDs the tracks already have: their release, then the other
+    # editions of their release group, before anything found by name.
+    tagged = _common(tracks, "mb_album_id")
+    if tagged and _UUID_RE.match(tagged) and all(o["mb_album_id"] != tagged for o in out):
+        rel = await asyncio.to_thread(mbp.get_release, tagged)
+        if rel:
+            out.append({"mb_album_id": tagged, "album": rel["album"], "artist": rel["album_artist"],
+                        "date": rel["date"], "country": rel["country"], "formats": [],
+                        "discs": rel["discs"], "tracks": len(rel["tracks"]), "type": None,
+                        "rg_id": rel.get("rg_id"), "score": 1.0, "tagged": True})
+    group = _common(tracks, "mb_release_group_id")
+    if group and _UUID_RE.match(group):
+        same = [c for c in await asyncio.to_thread(mbp.releases_in_group, group)
+                if all(c["mb_album_id"] != o["mb_album_id"] for o in out)]
+        out += albummatch.prefer_close([{**c, "same_group": True} for c in same], _common(tracks, "album"), len(tracks))
+    for o in out:
+        if group and o.get("rg_id") == group:
+            o["same_group"] = True
     return out
 
 
@@ -358,7 +397,7 @@ async def _album_search(req: AlbumSearch) -> dict:
         found = await asyncio.to_thread(_artist_releases, artist, tracks)
         return {"album": album, "artist": artist, "by": "artist", "source": req.source, "local_tracks": len(tracks),
                 "candidates": found, "score_first": _score_first()}
-    pinned = await _pinned(req, tracks)
+    pinned = await _pinned(req, tracks) if not req.offset else []
     if not album and pinned:
         return {"album": album, "artist": artist, "by": "album", "source": req.source,
                 "local_tracks": len(tracks), "candidates": pinned, "score_first": _score_first()}
@@ -376,15 +415,6 @@ async def _album_search(req: AlbumSearch) -> dict:
     if req.offset:                   # Find more: just the next page
         return {"album": album, "artist": artist, "by": "album", "source": req.source,
                 "local_tracks": len(tracks), "candidates": found, **page}
-    tagged = _common(tracks, "mb_album_id")
-    if tagged and _UUID_RE.match(tagged):
-        found = [r for r in found if r["mb_album_id"] != tagged]
-        rel = await asyncio.to_thread(mbp.get_release, tagged)
-        if rel:
-            found.insert(0, {"mb_album_id": tagged, "album": rel["album"], "artist": rel["album_artist"],
-                             "date": rel["date"], "country": rel["country"], "formats": [],
-                             "discs": rel["discs"], "tracks": len(rel["tracks"]), "type": None,
-                             "score": 1.0, "tagged": True})
     ids = {c["mb_album_id"] for c in pinned}
     found = pinned + [c for c in found if c["mb_album_id"] not in ids]
     return {"album": album, "artist": artist, "by": "album", "source": req.source, "local_tracks": len(tracks),
@@ -423,10 +453,12 @@ async def album_match(req: AlbumMatch):
                       "artist": t.get("artist"), "track_number": t.get("track_number"),
                       "genre": t.get("genre"), "composer": t.get("composer"),
                       "disc_number": t.get("disc_number"), "duration": t.get("duration"),
-                      "key": key, "score": sc})
+                      "key": key, "score": sc, "by_id": albummatch.id_match(t, mb) if mb else None,
+                      "mb": {f: t.get(f) for f in albummatch.MB_IDS if t.get(f)}})
     used = {i["key"] for i in items if i["key"]}
     release = {k: v for k, v in rel.items() if k not in ("tracks", "tag_list")}
-    current = {f: _common(tracks, f) for f in ("album", "album_artist", "year", "genre")}
+    current = {f: _common(tracks, f) for f in ("album", "album_artist", "year", "genre",
+                                               "mb_album_id", "mb_release_group_id", "mb_album_artist_id")}
     return {"release": release, "release_tracks": rel["tracks"], "items": items, "current": current,
             "unmatched": [t["key"] for t in rel["tracks"] if t["key"] not in used]}
 

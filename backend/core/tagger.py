@@ -28,6 +28,27 @@ if "label" not in EasyID3.valid_keys:
     EasyID3.RegisterTextKey("label", "TPUB")
 if "label" not in EasyMP4.Get:
     EasyMP4Tags.RegisterFreeformKey("label", "LABEL")
+# MP3 comments: EasyID3 has no "comment" key, so without this an MP3's comment
+# never showed and writing one failed. The plain comment is the COMM frame with
+# no description; iTunes' own (iTunNORM, iTunSMPB...) have one and are kept.
+if "comment" not in EasyID3.valid_keys:
+    def _plain_comm(id3):
+        return [k for k, f in id3.items() if k.startswith("COMM") and not f.desc]
+
+    def _comm_get(id3, key):
+        return [str(t) for k in _plain_comm(id3) for t in id3[k].text]
+
+    def _comm_set(id3, key, value):
+        from mutagen.id3 import COMM
+        for k in _plain_comm(id3):
+            del id3[k]
+        id3.add(COMM(encoding=3, lang="eng", desc="", text=list(value)))
+
+    def _comm_delete(id3, key):
+        for k in _plain_comm(id3):
+            del id3[k]
+
+    EasyID3.RegisterKey("comment", _comm_get, _comm_set, _comm_delete)
 
 AUDIO_EXTENSIONS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga"}
 # Any audio file, tggr reads it or not: a folder holding one of these is never
