@@ -75,6 +75,8 @@ def run() -> dict:
     out = {"at": time.time(), "trash": purge_trash(s.trash_max_days)}
     with db() as conn:
         out["history"] = purge_history(conn, s.history_max_days)
+        from core import coverstore     # replaced/staged covers: kept as long as History
+        out["covers"] = coverstore.purge(conn, s.history_max_days)
     last.clear()
     last.update(out)
     return out

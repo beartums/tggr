@@ -783,8 +783,9 @@ def merge_albums(req: AlbumMerge):
 # Some tracks of an album carry its album-level tags and others don't (and
 # MusicBrainz has nothing to fill them from). Within each folder of the
 # selection, copy each album-level tag from the tracks that have it to the ones
-# where it is EMPTY. Never overwrites. Where the tracks disagree, the most
-# common value is offered and the others are listed to pick from.
+# where it is EMPTY, and cover art to the tracks with none. Never overwrites.
+# Where the tracks disagree, the most common value is offered and the others
+# are listed to pick from.
 
 FILL_FIELDS = ("album", "album_artist", "year", "genre", "label", "compilation",
                "mb_album_id", "mb_album_artist_id", "mb_release_group_id")
@@ -805,9 +806,15 @@ def _fill_plan(conn, req: AlbumFill) -> dict:
     folders: dict[str, list] = {}
     for row in rows:
         folders.setdefault(row["directory"], []).append((row, staging.effective(row, entries.get(row["id"]))))
-    out, per_track = [], {}
+    out, per_track, covers_plan = [], {}, []
     for directory in sorted(folders, key=str.casefold):
         tracks = folders[directory]
+        cov = _cover_row(directory, tracks, req)
+        if cov:
+            row, plan = cov
+            out.append(row)
+            if plan:
+                covers_plan.append(plan)
         for field in FILL_FIELDS:
             counts: dict[str, int] = {}
             empty = []
@@ -829,7 +836,48 @@ def _fill_plan(conn, req: AlbumFill) -> dict:
             if on:
                 for row in empty:
                     per_track.setdefault(row["id"], (row, {}))[1][field] = value
-    return {"rows": out, "plan": list(per_track.values())}
+    return {"rows": out, "plan": list(per_track.values()), "covers": covers_plan}
+
+
+def _cover_row(directory: str, tracks: list, req: AlbumFill):
+    """The folder's Cover row: tracks without embedded art get the most common
+    embedded image (or the folder's image when no track has one)."""
+    import hashlib
+    from core import covers as covers_mod
+    from core.tagger import image_size, read_cover
+    have: dict[str, dict] = {}            # image hash -> {mime, data, ids}
+    empty = []
+    for row, _eff in tracks:
+        art = read_cover(row["path"]) if row["has_cover"] != 0 else None
+        if art:
+            h = hashlib.sha1(art[1]).hexdigest()
+            have.setdefault(h, {"mime": art[0], "data": art[1], "ids": []})["ids"].append(row["id"])
+        else:
+            empty.append(row)
+    if not empty:
+        return None
+    options = []                          # (value, count, mime, data, label)
+    for h, v in sorted(have.items(), key=lambda kv: -len(kv[1]["ids"])):
+        options.append((str(v["ids"][0]), len(v["ids"]), v["mime"], v["data"], "embedded"))
+    if not options:
+        f = covers_mod.read_folder(directory)
+        if not f:
+            return None
+        options.append(("folder", 0, f[1], f[2], f[0].name))
+    key = f"{directory}\ncover"
+    chosen = next((o for o in options if o[0] == req.choices.get(key)), options[0])
+    on = key not in req.skip
+
+    def desc(o):
+        w, hgt = image_size(o[3])
+        size = f"{w}×{hgt} · " if w else ""
+        return f"{size}{max(1, len(o[3]) // 1024)} KB" + ("" if o[4] == "embedded" else f" · {o[4]}")
+    row = {"key": key, "directory": directory, "field": "cover", "value": chosen[0],
+           "values": [{"value": o[0], "count": o[1], "label": desc(o),
+                       # a track the thumbnail URL can show it from
+                       "thumb": int(o[0]) if o[0] != "folder" else empty[0]["id"]} for o in options],
+           "fill": len(empty), "of": len(tracks), "on": on}
+    return row, ({"rows": empty, "mime": chosen[2], "data": chosen[3]} if on else None)
 
 
 @router.post("/fill-album")
@@ -837,15 +885,24 @@ def fill_album(req: AlbumFill):
     """
     Copy album-level tags (album, album artist, year, genre, label, compilation,
     MusicBrainz album IDs) within each folder from the tracks that have them to
-    the tracks where they are empty. Preview, or stage it all as one step.
+    the tracks where they are empty; cover art to the tracks with none. Staged
+    as one step.
     """
     with db() as conn:
         p = _fill_plan(conn, req)
-        out = {"rows": p["rows"], "tracks": len(p["plan"])}
-        if req.preview or not p["plan"]:
+        touched = {row["id"] for row, _ in p["plan"]} | {r["id"] for c in p["covers"] for r in c["rows"]}
+        out = {"rows": p["rows"], "tracks": len(touched),
+               "cover_tracks": sum(len(c["rows"]) for c in p["covers"])}
+        if req.preview or not touched:
             return out
-        step = staging.Step(conn, f"Fill album tags on {len(p['plan'])} tracks")
+        # Tags and covers in one step; covers only into tracks with none.
+        from core import covers as covers_mod
+        size = load_settings().cover_embed_size
+        step = staging.Step(conn, f"Fill album tags on {len(touched)} tracks")
         for row, tags in p["plan"]:
             staging.stage_edit(conn, row, tags, step)
-        res = _finish(conn, step, [row["id"] for row, _ in p["plan"]])
+        for c in p["covers"]:
+            for r in c["rows"]:
+                covers_mod.stage_track(conn, r, c["mime"], c["data"], size, step)
+        res = _finish(conn, step, list(touched))
     return {**out, **res, "errors": res.get("errors", [])}

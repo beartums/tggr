@@ -93,6 +93,8 @@ export type StagedLine =
   | { kind: 'tag'; id: number; name: string; field: string; old: string | null; new: string | null }
   | { kind: 'path'; id: number; name: string; old: string; new: string }
   | { kind: 'folder'; src: string; old: string | null; new: string | null; tracks: number }
+  // a folder's cover image; old/new: "current", "none" or "set:<stored image>"
+  | { kind: 'folder_cover'; dir: string; old: string; new: string }
 
 export interface StagedAction {
   id: number
@@ -129,7 +131,7 @@ export interface WriteError { id?: number; dir?: string; name?: string; error: s
 /** One album-level tag in one folder that Fill album tags would copy into empty tracks. */
 export interface FillRow {
   key: string; directory: string; field: string; value: string
-  values: { value: string; count: number }[]
+  values: { value: string; count: number; label?: string; thumb?: number }[]
   fill: number; of: number; on: boolean
 }
 
@@ -714,7 +716,7 @@ export const api = {
                              clashes: { id: number; filename: string; error: string }[] }>(
         'POST', '/api/tags/merge-albums', body),
     fillAlbum: (body: { track_ids: number[]; choices: Record<string, string>; skip: string[]; preview: boolean }) =>
-      request<EditResult & { rows: FillRow[]; tracks: number }>('POST', '/api/tags/fill-album', body),
+      request<EditResult & { rows: FillRow[]; tracks: number; cover_tracks: number }>('POST', '/api/tags/fill-album', body),
     editValues: (trackIds: number[], field: string, add: string[], remove: string[]) =>
       request<EditResult & { changed: number }>('POST', '/api/tags/values', { track_ids: trackIds, field, add, remove }),
     replaygain: (trackIds: number[]) =>
@@ -754,6 +756,8 @@ export const api = {
     discardPart: (trackId: number, field: string) =>
       request<{ discarded: number }>('POST', '/api/staged/discard-part', { track_id: trackId, field }),
     discardStep: (id: number) => request<{ discarded: number }>('POST', `/api/staged/steps/${id}/discard`),
+    discardFolderCover: (directory: string) =>
+      request<{ discarded: number }>('POST', '/api/staged/discard-folder-cover', { directory }),
     apply: (trackIds?: number[]) =>
       request<{ applied: number; folders?: number; errors: WriteError[]; missing?: number; change_id: number | null }>(
         'POST', '/api/staged/apply', { track_ids: trackIds ?? null }),
@@ -936,7 +940,7 @@ export const api = {
         try { msg = JSON.parse(msg).detail ?? msg } catch { /* plain text */ }
         throw new Error(msg)
       }
-      return res.json() as Promise<{ folders: number; tracks: number; errors: { id: number | null; error: string }[] }>
+      return res.json() as Promise<EditResult & { folders: number; tracks: number; errors: { id: number | null; error: string }[] }>
     },
     search: (album: string, artist: string) =>
       request<{ mb_album_id: string; album: string; artist: string | null; date?: string | null; country?: string | null
@@ -945,8 +949,11 @@ export const api = {
     plan: (trackIds: number[]) =>
       request<{ albums: CoverAlbum[] }>('POST', '/api/covers/albums', { track_ids: trackIds, dry_run: true }),
     albums: (trackIds: number[], action: CoverAction) =>
-      request<{ albums: CoverResult[] }>('POST', '/api/covers/albums', { track_ids: trackIds, action }),
-    update: async (trackId: number, file: File): Promise<{ ok: boolean }> => {
+      request<EditResult & { albums: CoverResult[] }>('POST', '/api/covers/albums', { track_ids: trackIds, action }),
+    /** Where Review shows a staged or replaced cover from ("set:<name>" tokens). */
+    stored: (token: string) => `/api/covers/stored/${encodeURIComponent(token.slice(4))}`,
+    folder: (dir: string) => `/api/covers/folder?directory=${encodeURIComponent(dir)}`,
+    update: async (trackId: number, file: File): Promise<EditResult & { ok: boolean }> => {
       const form = new FormData()
       form.append('file', file)
       const res = await fetch(`/api/covers/${trackId}`, { method: 'POST', body: form })

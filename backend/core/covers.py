@@ -2,7 +2,9 @@
 Album cover art in its two places: an image in the album folder (cover.jpg,
 which Plex, Jellyfin and Navidrome read) and art embedded in each track.
 The `cover_target` setting picks where new art goes; act() moves, copies or
-deletes it per album folder. Anything removed goes to the trash first.
+deletes it per album folder. Changes are staged (stage_* below) and written
+from Review; a replaced folder image goes to the trash, a replaced embedded
+cover is kept by core/coverstore.py for History.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ from pathlib import Path
 
 from core.config import settings
 from core.fileops import IMAGE_EXTS
-from core.tagger import cover_info, image_size, read_cover, remove_cover, write_cover
+from core.tagger import cover_info, image_size, read_cover
 
 NAMES = ("cover", "folder", "front", "album", "albumart")     # most to least conventional
 TARGETS = ("folder", "tracks", "both")
@@ -144,21 +146,42 @@ def reconcile_folders(conn) -> int:
     return conn.execute("SELECT COUNT(*) FROM folder_covers").fetchone()[0] - before
 
 
-def _note_track(conn, row, data: bytes | None) -> None:
+def note_track(conn, row, data: bytes | None) -> None:
+    """Record a track's embedded cover (or none) in the DB after writing it."""
     info = cover_info(data)
     conn.execute("UPDATE tracks SET has_cover = :has_cover, cover_width = :cover_width, cover_height = :cover_height,"
                  " cover_bytes = :cover_bytes WHERE id = :id", {**info, "id": row["id"]})
 
 
-def set_track(conn, row, mime: str, data: bytes, size: int = 0) -> None:
-    mime, data = fit(mime, data, size)
-    write_cover(row["path"], mime, data)
-    _note_track(conn, row, data)
+
+def ext_for(mime: str) -> str:
+    return _EXT.get(mime, ".jpg")
 
 
-def clear_track(conn, row) -> None:
-    remove_cover(row["path"])
-    _note_track(conn, row, None)
+# ── Staging (core/staging.py writes them) ─────────────────────────────────────
+# Every cover change goes through these: it is held for Review like a tag edit,
+# written by staging.apply, and undoable from History.
+
+def stage_track(conn, row, mime: str, data: bytes, size: int, step) -> None:
+    """Stage embedding this image (shrunk to `size`) in the track."""
+    from core import coverstore, staging
+    staging.stage(conn, row, {"cover": coverstore.put(*fit(mime, data, size))}, step=step)
+
+
+def stage_clear_track(conn, row, step) -> None:
+    from core import coverstore, staging
+    staging.stage(conn, row, {"cover": coverstore.NONE}, step=step)
+
+
+def stage_folder(conn, directory: str, mime: str, data: bytes, size: int, step) -> None:
+    """Stage this image (shrunk to `size`) as the folder's cover.<ext>; one there now goes to the trash on write."""
+    from core import coverstore, staging
+    staging.stage_fcover(conn, directory, coverstore.put(*fit(mime, data, size)), step)
+
+
+def stage_clear_folder(conn, directory: str, step) -> bool:
+    from core import coverstore, staging
+    return staging.stage_fcover(conn, directory, coverstore.NONE, step)
 
 
 def _too_big(data: bytes, size: int) -> bool:
@@ -166,17 +189,19 @@ def _too_big(data: bytes, size: int) -> bool:
     return bool(size and w and max(w, h or 0) > size)
 
 
-def act(conn, directory: str, rows: list, action: str, folder_size: int = 0, embed_size: int = 0) -> dict:
+def act(conn, directory: str, rows: list, action: str, folder_size: int = 0, embed_size: int = 0,
+        step=None) -> dict:
     """
-    One album folder; `rows` are its selected tracks. Returns what happened.
-    Art written is shrunk to folder_size / embed_size (0 = as is).
+    One album folder; `rows` are its selected tracks. Stages the action's
+    cover changes into `step` (written on Review, undoable); returns what was
+    staged. Art is shrunk to folder_size / embed_size (0 = as is).
     """
     out = {"directory": directory, "folder": 0, "tracks": 0, "errors": [], "note": None}
 
     def each(fn, *args):
         for r in rows:
             try:
-                fn(conn, r, *args)
+                fn(conn, r, *args, step)
                 out["tracks"] += 1
             except Exception as e:  # noqa: BLE001 -- report per file
                 out["errors"].append({"id": r["id"], "error": str(e)})
@@ -186,48 +211,41 @@ def act(conn, directory: str, rows: list, action: str, folder_size: int = 0, emb
         if not embedded:
             out["note"] = "no track has cover art"
             return out
-        write_folder(conn, directory, *embedded[0][1], folder_size)
+        stage_folder(conn, directory, *embedded[0][1], folder_size, step)
         out["folder"] = 1
         if action == "move_to_folder":
             rows = [r for r, _ in embedded]
-            each(clear_track)
+            each(stage_clear_track)
     elif action in ("copy_to_tracks", "move_to_tracks"):
         f = read_folder(directory)
         if not f:
             out["note"] = "no folder cover"
             return out
-        each(set_track, f[1], f[2], embed_size)
+        each(stage_track, f[1], f[2], embed_size)
         if action == "move_to_tracks" and not out["errors"]:
-            _trash(f[0])
-            record_folder(conn, directory, None)
+            stage_clear_folder(conn, directory, step)
             out["folder"] = 1
     elif action == "delete_folder":
-        f = read_folder(directory)
-        if not f:
+        if not stage_clear_folder(conn, directory, step):
             out["note"] = "no folder cover"
             return out
-        _trash(f[0])
-        record_folder(conn, directory, None)
         out["folder"] = 1
     elif action == "delete_tracks":
         if not embedded:
             out["note"] = "no track has cover art"
             return out
-        mime, data = embedded[0][1]        # one copy kept in the trash
-        from core import trash
-        trash.path_for(f"cover_{uuid.uuid4().hex[:8]}_{Path(directory).name}{_EXT.get(mime, '.jpg')}").write_bytes(data)
-        rows = [r for r, _ in embedded]
-        each(clear_track)
+        rows = [r for r, _ in embedded]      # History keeps what they had
+        each(stage_clear_track)
     elif action == "shrink":
         f = read_folder(directory)
         if f and _too_big(f[2], folder_size):
-            write_folder(conn, directory, f[1], f[2], folder_size)     # the original goes to the trash
+            stage_folder(conn, directory, f[1], f[2], folder_size, step)
             out["folder"] = 1
         rows = [r for r, (_, data) in embedded if _too_big(data, embed_size)]
         art = {r["id"]: a for r, a in embedded}
         for r in rows:
             try:
-                set_track(conn, r, *art[r["id"]], embed_size)
+                stage_track(conn, r, *art[r["id"]], embed_size, step)
                 out["tracks"] += 1
             except Exception as e:  # noqa: BLE001
                 out["errors"].append({"id": r["id"], "error": str(e)})

@@ -1,7 +1,8 @@
 // Covers…: move, copy or delete the selection's cover art between the album
 // folder (cover.jpg) and the tracks, album by album. Runs a few albums per
-// request so a big selection never hits the proxy's timeout. Anything removed
-// goes to the trash first. Backend: /api/covers/albums (core/covers.py).
+// request so a big selection never hits the proxy's timeout. Staged for Review
+// (one action per batch); a removed folder image goes to the trash and replaced
+// embedded art is kept for undo. Backend: /api/covers/albums (core/covers.py).
 import { api, CoverAction, CoverAlbum, CoverSourceKey, SourceCover } from './api'
 import { toast } from './toast'
 import { esc } from './util'
@@ -30,7 +31,7 @@ export function openCovers(ids: number[], onDone: () => Promise<void>) {
       <div class="pr-controls">
         <label class="pr-select">Action <select id="cv-action">
           ${ACTIONS.map(a => `<option value="${a.key}">${esc(a.label)}</option>`).join('')}</select></label>
-        <p class="settings-hint">Per album folder. Replaced or deleted art goes to the trash; art written is shrunk to the size settings (Settings → Writing → Cover Art).</p>
+        <p class="settings-hint">Per album folder, staged for Review. When written, a replaced folder image goes to the trash and History can put any art back; art is shrunk to the size settings (Settings → Writing → Cover Art).</p>
         <div id="cv-error" class="review-error" hidden></div>
       </div>
       <div class="pr-summary" id="cv-summary">Reading the selection…</div>
@@ -77,15 +78,16 @@ export function openCovers(ids: number[], onDone: () => Promise<void>) {
   goBtn.addEventListener('click', async () => {
     const todo = albums.filter(applies)
     running = true; goBtn.disabled = true; errEl.hidden = true
-    let done = 0, failed = 0
+    let done = 0, failed = 0, staged = false
     for (let i = 0; i < todo.length; i += BATCH) {
       const batch = todo.slice(i, i + BATCH)
       try {
         const r = await api.covers.albums(batch.flatMap(a => a.track_ids), action().key)
+        staged ||= r.staged
         for (const a of r.albums) {
           const bad = a.errors.length
           failed += bad ? 1 : 0; done += bad ? 0 : 1
-          result.set(a.directory, a.note ?? (bad ? `${bad} failed: ${a.errors[0].error}` : 'done'))
+          result.set(a.directory, a.note ?? (bad ? `${bad} failed: ${a.errors[0].error}` : r.staged ? 'staged' : 'done'))
         }
       } catch (e) {
         failed += batch.length
@@ -97,7 +99,7 @@ export function openCovers(ids: number[], onDone: () => Promise<void>) {
     running = false
     render()
     goBtn.disabled = true
-    toast(`Cover art: ${done} album${done !== 1 ? 's' : ''} done${failed ? `, ${failed} with errors` : ''}`, failed ? 'error' : 'success')
+    toast(`Cover art: ${done} album${done !== 1 ? 's' : ''} ${staged ? 'staged — Review to write' : 'done'}${failed ? `, ${failed} with errors` : ''}`, failed ? 'error' : 'success')
     await onDone()
   })
 
@@ -246,7 +248,7 @@ export function openChangeCover(ids: number[], mbAlbumId: string | null, guess: 
       const r = await api.covers.set(ids, src)
       const parts = [r.folders ? `${r.folders} folder${r.folders !== 1 ? 's' : ''}` : '', r.tracks ? `${r.tracks} track${r.tracks !== 1 ? 's' : ''}` : ''].filter(Boolean)
       if (r.errors.length) toast(`Cover: ${r.errors.length} failed — ${r.errors[0].error}`, 'error')
-      else toast(`Cover art written to ${parts.join(' and ')}`, 'success')
+      else toast(`Cover art ${r.staged ? 'staged for' : 'written to'} ${parts.join(' and ')}${r.staged ? ' — Review to write' : ''}`, 'success')
       close()
       await onDone()
     } catch (e) { errEl.textContent = errText(e); errEl.hidden = false; goBtn.disabled = false }
@@ -463,22 +465,22 @@ export function openBulkCovers(albums: CoverAlbum[], onDone: () => Promise<void>
 
   goBtn.addEventListener('click', async () => {
     busy = true; summary()
-    let folders = 0, tracks = 0, failed = 0
+    let folders = 0, tracks = 0, failed = 0, staged = false
     for (const [i, r] of rows.entries()) {
       if (!r.on || !r.src || r.status === 'written') continue
       sumEl.textContent = `Writing ${r.a.album || shortPath(r.a.directory)}…`
       try {
         const res = await api.covers.set(r.a.track_ids, r.src)
-        folders += res.folders; tracks += res.tracks
+        folders += res.folders; tracks += res.tracks; staged ||= res.staged
         if (res.errors.length) { failed++; r.status = 'error'; r.note = res.errors[0].error }
-        else { r.status = 'written'; r.on = false }
+        else { r.status = 'written'; r.on = false; if (res.staged) r.note = 'staged' }
       } catch (e) { failed++; r.status = 'error'; r.note = errText(e) }
       wrote = true
       renderRow(i)
     }
     busy = false; summary()
     const parts = [folders ? `${folders} folder${folders !== 1 ? 's' : ''}` : '', tracks ? `${tracks} track${tracks !== 1 ? 's' : ''}` : ''].filter(Boolean)
-    if (parts.length) toast(`Cover art written to ${parts.join(' and ')}${failed ? ` · ${failed} album${failed !== 1 ? 's' : ''} failed` : ''}`, failed ? 'error' : 'success')
+    if (parts.length) toast(`Cover art ${staged ? 'staged for' : 'written to'} ${parts.join(' and ')}${staged ? ' — Review to write' : ''}${failed ? ` · ${failed} album${failed !== 1 ? 's' : ''} failed` : ''}`, failed ? 'error' : 'success')
     else if (failed) toast(`Covers: ${failed} album${failed !== 1 ? 's' : ''} failed`, 'error')
     if (!failed) close()
   })

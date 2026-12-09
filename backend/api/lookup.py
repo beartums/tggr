@@ -14,7 +14,6 @@ from core.database import db
 from core import mblookups
 from core.inference import infer_tags_from_path
 from core.providers.musicbrainz import MusicBrainzProvider
-from core.tagger import write_cover
 from api.config import _load as load_app_settings, get_music_dirs
 
 
@@ -184,7 +183,7 @@ def _fetch_caa_url(url: str) -> tuple[str, bytes]:
 
 @router.post("/cover/{track_id}")
 async def apply_cover_from_mb(track_id: int, mb_album_id: str):
-    """Fetch cover art from Cover Art Archive and write it to the audio file."""
+    """Fetch cover art from Cover Art Archive and stage it for the track."""
     # mb_album_id is interpolated into the outbound URL — require a real UUID.
     if not _UUID_RE.match(mb_album_id):
         raise HTTPException(400, "Invalid MusicBrainz album id")
@@ -198,11 +197,13 @@ async def apply_cover_from_mb(track_id: int, mb_album_id: str):
         raise HTTPException(e.code, f"Cover Art Archive returned {e.code}")
     except Exception as e:
         raise HTTPException(502, f"Failed to fetch cover art: {e}")
-    try:
-        write_cover(row["path"], mime, data)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {"ok": True}
+    from api.tags import _finish
+    with db() as conn:
+        full = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        step = staging.Step(conn, "Cover art from MusicBrainz (1 track)")
+        covers.stage_track(conn, full, mime, data, load_app_settings().cover_embed_size, step)
+        res = _finish(conn, step, [track_id])
+    return {"ok": True, **res}
 
 
 # ── Album-level match (core/albummatch.py) ────────────────────────────────────
@@ -483,7 +484,7 @@ def release_changes(conn, rel: dict, pairs: dict[int, str], unpaired: list[int],
 
 @router.post("/album/apply")
 async def album_apply(req: AlbumApply):
-    """Stage the chosen pairs' tags as one step; cover art (optional) is written now."""
+    """Stage the chosen pairs' tags and (optionally) cover art as one step."""
     from api.tags import _finish
     rel = await asyncio.to_thread(_release, req.mb_album_id)
     if "genre" in req.fields:
@@ -491,38 +492,46 @@ async def album_apply(req: AlbumApply):
     fields = [f for f in req.fields if f in albummatch.FIELDS]
     if not fields and not req.cover:
         raise HTTPException(400, "Nothing chosen: pick tags or cover art")
+    # Cover art is fetched first (network), then staged with the tags as one step.
+    cfg = load_app_settings()
+    art: dict[str, tuple[str, bytes]] = {}
+    if req.cover:
+        try:
+            if cfg.cover_target in ("folder", "both"):
+                art["folder"] = await asyncio.to_thread(_fetch_caa, req.mb_album_id, _caa_size(cfg.cover_folder_size))
+            if cfg.cover_target in ("tracks", "both"):
+                art["tracks"] = await asyncio.to_thread(_fetch_caa, req.mb_album_id, _caa_size(cfg.cover_embed_size))
+        except Exception as e:  # noqa: BLE001
+            art = {}
+            cover_error = f"cover art: {e}"
+        else:
+            cover_error = None
+    covered = folders = 0
     with db() as conn:
         rows, todo, errors = release_changes(conn, rel, req.pairs, req.unpaired, fields,
                                              req.original_year, req.keep, req.genre)
+        if req.cover and cover_error:
+            errors.append({"id": None, "error": cover_error})
         res: dict = {"staged": True}
-        if todo:
-            step = staging.Step(conn, f"MusicBrainz: {rel['album']} ({len(todo)} tracks)")
-            for row, change in todo:
-                staging.stage_edit(conn, row, change, step)
-            res = _finish(conn, step, [r["id"] for r, _ in todo])
-    covered = folders = 0
-    if req.cover and rows:
-        cfg = load_app_settings()
-        try:
-            with db() as conn:
-                if cfg.cover_target in ("folder", "both"):
-                    mime, data = await asyncio.to_thread(_fetch_caa, req.mb_album_id, _caa_size(cfg.cover_folder_size))
-                    for d in {r["directory"] for r in rows.values()}:
-                        try:
-                            covers.write_folder(conn, d, mime, data, cfg.cover_folder_size)
-                            folders += 1
-                        except Exception as e:  # noqa: BLE001
-                            errors.append({"id": None, "error": f"folder cover: {e}"})
-                if cfg.cover_target in ("tracks", "both"):
-                    mime, data = await asyncio.to_thread(_fetch_caa, req.mb_album_id, _caa_size(cfg.cover_embed_size))
-                    for row in rows.values():
-                        try:
-                            covers.set_track(conn, row, mime, data, cfg.cover_embed_size)
-                            covered += 1
-                        except Exception as e:  # noqa: BLE001 -- report per file
-                            errors.append({"id": row["id"], "error": f"cover: {e}"})
-        except Exception as e:  # noqa: BLE001
-            errors.append({"id": None, "error": f"cover art: {e}"})
+        step = staging.Step(conn, f"MusicBrainz: {rel['album']} ({len(todo) or len(rows)} tracks)")
+        for row, change in todo:
+            staging.stage_edit(conn, row, change, step)
+        if "folder" in art and rows:
+            for d in {r["directory"] for r in rows.values()}:
+                try:
+                    covers.stage_folder(conn, d, *art["folder"], cfg.cover_folder_size, step)
+                    folders += 1
+                except Exception as e:  # noqa: BLE001
+                    errors.append({"id": None, "error": f"folder cover: {e}"})
+        if "tracks" in art:
+            for row in rows.values():
+                try:
+                    covers.stage_track(conn, row, *art["tracks"], cfg.cover_embed_size, step)
+                    covered += 1
+                except Exception as e:  # noqa: BLE001 -- report per file
+                    errors.append({"id": row["id"], "error": f"cover: {e}"})
+        if todo or covered or folders:
+            res = _finish(conn, step, list({*(r["id"] for r, _ in todo), *(rows if covered or folders else [])}))
     return {**res, "changed": len(todo), "covers": covered, "folder_covers": folders,
             "errors": errors + res.get("errors", [])}
 

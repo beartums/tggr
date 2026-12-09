@@ -24,6 +24,9 @@ export function overlayStaged(t: Track): Track {
   t._orig = {}
   for (const [k, v] of Object.entries(tags)) {
     t._orig[k] = rec[k] ?? null
+    // A staged cover is a token ("set:…" / "none"), not a value to show: it
+    // marks the Cover column staged and says whether there will be art.
+    if (k === 'cover') { (t as unknown as Record<string, unknown>).has_cover = v === 'none' ? 0 : 1; continue }
     rec[k] = v
   }
   return t
@@ -102,6 +105,13 @@ function modalShell(title: string) {
   }
 }
 
+/** A cover token as a thumbnail: "current" (the file now), "none", or a stored image. */
+export function coverVal(v: string | null, current: string): string {
+  if (!v || v === 'none') return '<span class="fix-empty">no cover</span>'
+  const src = v === 'current' ? current : api.covers.stored(v)
+  return `<img class="rv-cover" src="${esc(src)}" alt="" title="${v === 'current' ? 'As it is now' : 'New cover'}" onerror="this.outerHTML='<span class=&quot;fix-empty&quot;>no cover</span>'" />`
+}
+
 function fmtVal(v: string | null): string {
   return v ? esc(v.length > 60 ? v.slice(0, 60) + '…' : v) : '<span class="fix-empty">empty</span>'
 }
@@ -112,9 +122,17 @@ const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/'))
 /** One compact line for one change. */
 function lineHtml(l: StagedLine, failures: Map<string, string>): string {
   let what: string, from: string, to: string
-  if (l.kind === 'tag') {
+  if (l.kind === 'tag' && l.field === 'cover') {
+    what = `<span class="rv-subject">${esc(l.name)}</span> · cover art`
+    const now = `/api/covers/${l.id}?embedded=true`
+    from = coverVal(l.old, now); to = coverVal(l.new, now)
+  } else if (l.kind === 'tag') {
     what = `<span class="rv-subject">${esc(l.name)}</span> · ${esc(FIELD_LABELS[l.field] ?? l.field)}`
     from = fmtVal(l.old); to = fmtVal(l.new)
+  } else if (l.kind === 'folder_cover') {
+    what = `<span class="rv-subject">📁 ${esc(base(l.dir))}</span> · folder cover image`
+    const now = api.covers.folder(l.dir)
+    from = coverVal(l.old, now); to = coverVal(l.new, now)
   } else if (l.kind === 'path') {
     const sameDir = dirOf(l.old!) === dirOf(l.new!)
     what = `<span class="rv-subject">${esc(l.name)}</span> · ${sameDir ? 'rename' : 'move'}`
@@ -125,10 +143,12 @@ function lineHtml(l: StagedLine, failures: Map<string, string>): string {
     from = esc(l.old ? shortPath(l.old) : shortPath(l.src))
     to = l.new ? esc(shortPath(l.new)) : '<span class="fix-empty">stays</span>'
   }
-  const key = l.kind === 'folder' ? `dir:${l.src}` : `id:${l.id}`
+  const key = lineKey(l)
   const err = failures.get(key)
   const shared = l.kind === 'folder' && l.new && /\/Shared(\/|$)/.test(l.src) && !/\/Shared(\/|$)/.test(l.new)
-  const x = l.kind === 'folder' ? `data-dir="${esc(l.src)}"` : `data-track="${l.id}" data-field="${l.kind === 'path' ? 'path' : esc(l.field)}"`
+  const x = l.kind === 'folder' ? `data-dir="${esc(l.src)}"`
+    : l.kind === 'folder_cover' ? `data-fcover="${esc(l.dir)}"`
+    : `data-track="${l.id}" data-field="${l.kind === 'path' ? 'path' : esc(l.field)}"`
   return `<li class="rv-line${err ? ' rv-failed' : ''}">
       <button type="button" class="rv-x" ${x} title="Don't write this one: drop it from what's staged (the file is untouched)" aria-label="Discard this change">✕</button>
       <span class="rv-what">${what}</span>
@@ -139,6 +159,9 @@ function lineHtml(l: StagedLine, failures: Map<string, string>): string {
 }
 
 const MAX_LINES = 500
+
+/** The key a write failure is filed under for this line. */
+const lineKey = (l: StagedLine) => l.kind === 'folder' ? `dir:${l.src}` : l.kind === 'folder_cover' ? `dir:${l.dir}` : `id:${l.id}`
 
 /** Staged changes as actions (newest first); expand one to see its changes. */
 /** Review: everything staged, or (`only`) just these tracks' changes, e.g. one album from a workflow report. */
@@ -161,14 +184,14 @@ export async function openReview(onChanged: () => Promise<void>, only?: { ids: n
       // and Discard of a whole action reach other tracks, so they're left out.
       const f = filter
       groups = groups.map(g => {
-        const lines = g.lines.filter(l => l.kind !== 'folder' && f.has(l.id))
+        const lines = g.lines.filter(l => l.kind !== 'folder' && l.kind !== 'folder_cover' && f.has(l.id))
         return { ...g, lines, count: lines.length, undo: false, details: true }
       }).filter(g => g.lines.length)
       if (!opened) { groups.forEach(g => open.add(g.key)); opened = true }
     }
     // Open anything with a failure, and a lone action.
     for (const g of groups) {
-      if (g.lines.some(l => failures.has(l.kind === 'folder' ? `dir:${l.src}` : `id:${l.id}`))) open.add(g.key)
+      if (g.lines.some(l => failures.has(lineKey(l)))) open.add(g.key)
     }
     if (groups.length === 1) open.add(groups[0].key)
 
@@ -258,6 +281,7 @@ export async function openReview(onChanged: () => Promise<void>, only?: { ids: n
       try {
         if (act) await api.staged.discardStep(Number(act.dataset.step))
         else if (one!.dataset.dir) await api.staged.discard([], [one!.dataset.dir])
+        else if (one!.dataset.fcover) await api.staged.discardFolderCover(one!.dataset.fcover)
         else await api.staged.discardPart(Number(one!.dataset.track), one!.dataset.field!)
         await onChanged()
         await render()
@@ -349,7 +373,7 @@ export async function openHistory(onChanged: () => Promise<void>) {
       m.body.innerHTML = '<p class="review-empty">No changes yet.</p>'
       return
     }
-    m.body.innerHTML = `<p class="review-hint">Undo a whole change (newest first for each track), or open one to undo single fields and moves in any order. Cover art isn't recorded.</p>`
+    m.body.innerHTML = `<p class="review-hint">Undo a whole change (newest first for each track), or open one to undo single fields, cover art and moves in any order.</p>`
     const list = document.createElement('ul')
     list.className = 'history-list'
     for (const h of entries) {
@@ -384,8 +408,9 @@ export async function openHistory(onChanged: () => Promise<void>) {
       let r
       try { r = await api.library.historyParts(id) } catch (e) { ul.innerHTML = `<li>${esc(errText(e))}</li>`; return }
       if (!r.parts) { ul.innerHTML = '<li class="ma-dim">Written before single-field undo: undo it whole.</li>'; return }
-      const label = (f: string) => f === 'path' ? 'location' : (FIELD_LABELS[f] ?? f)
-      const val = (f: string, v: string | null) => f === 'path' && v ? esc(shortPath(v)) : fmtVal(v)
+      const label = (f: string) => f === 'path' ? 'location' : f === 'cover' ? 'cover art' : (FIELD_LABELS[f] ?? f)
+      // A cover's old/new are stored images (or "none"): show them.
+      const val = (f: string, v: string | null) => f === 'cover' ? coverVal(v, '') : f === 'path' && v ? esc(shortPath(v)) : fmtVal(v)
       ul.innerHTML = r.parts.map(p => `<li class="history-part${p.undone ? ' history-undone' : ''}">
           <span class="rv-what"><span class="rv-subject">${esc(p.name)}</span> · ${esc(label(p.field))}</span>
           <span class="rv-from">${val(p.field, p.old)}</span><span class="rv-arrow">→</span><span class="rv-to">${val(p.field, p.new)}</span>

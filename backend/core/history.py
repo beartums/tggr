@@ -3,8 +3,8 @@ Change history + undo for destructive actions (tag edits, renames, removals).
 
 Each undoable action records a JSON snapshot of the affected rows *before* the
 change. Undo replays that snapshot: rewriting tags to disk, moving renamed files
-back, and re-inserting removed rows. Cover-art and ReplayGain writes are not
-tracked.
+back, and re-inserting removed rows. Cover art written from staging is
+tracked: the cover it replaced is kept (core/coverstore.py) and put back.
 
 Undo checks the files, not just the rows: a track whose file is gone (or whose
 tags can't be written back) is reported as missing and its row is left alone,
@@ -31,6 +31,8 @@ _MB_FIELDS = MB_FIELDS
 _WRITABLE = TAG_FIELDS + _MB_FIELDS + READ_LATE_FIELDS
 # Fields a staged edit may change (core/staging.py).
 STAGEABLE = _WRITABLE
+# Embedded cover art: staged and logged like a field, as a core/coverstore.py token.
+COVER = "cover"
 
 # Full column set, used to re-insert a removed row verbatim.
 _ALL_COLUMNS = [
@@ -48,7 +50,7 @@ def snapshot(row) -> dict:
 
 def log_change(conn, kind: str, summary: str, snapshots: list[dict],
                dirs: list[dict] | None = None, files: list[dict] | None = None,
-               changes: dict[int, dict] | None = None) -> int | None:
+               changes: dict[int, dict] | None = None, folder_covers: list[dict] | None = None) -> int | None:
     """
     Record an undoable change within the caller's transaction. Returns its id.
     `dirs` are whole-folder moves ({src, dst}) made by the change; undo moves
@@ -56,12 +58,14 @@ def log_change(conn, kind: str, summary: str, snapshots: list[dict],
     other files it moved ({src, dst}: cover art out of emptied folders),
     moved back after the tracks. `changes` is what it set on each track
     ({track id: {field: new value, "path": new path if moved}}): with it, any
-    one field or move can be undone on its own (undo_part).
+    one field or move can be undone on its own (undo_part). `folder_covers` are
+    folder images it wrote ({dir, new, old, old_trash}); undo puts the old back.
     """
-    if not snapshots and not dirs and not files:
+    if not snapshots and not dirs and not files and not folder_covers:
         return None
     data = {"tracks": snapshots, **({"dirs": dirs} if dirs else {}), **({"files": files} if files else {}),
-            **({"changes": {str(k): v for k, v in changes.items()}} if changes else {})}
+            **({"changes": {str(k): v for k, v in changes.items()}} if changes else {}),
+            **({"folder_covers": folder_covers} if folder_covers else {})}
     cur = conn.execute(
         "INSERT INTO change_log (ts, kind, summary, data, undone) VALUES (?, ?, ?, ?, 0)",
         (time.time(), kind, summary, json.dumps(data)),
@@ -98,11 +102,13 @@ def undo_change(conn, change_id: int) -> dict:
     touched = _dirs_of(conn, ids)
     if row["kind"] in ("tag_edit", "delete_files"):
         touched |= {d[k] for d in payload.get("dirs", []) for k in ("src", "dst")} \
-            | {str(Path(f[k]).parent) for f in payload.get("files", []) for k in ("src", "dst")}
+            | {str(Path(f[k]).parent) for f in payload.get("files", []) for k in ("src", "dst")} \
+            | {f["dir"] for f in payload.get("folder_covers", [])}
     if row["kind"] == "tag_edit":
         _undo_dir_moves(conn, payload.get("dirs", []), errors)
         restored = _undo_tag_edits(conn, tracks, errors, payload.get("changes"), _undone(payload))
         _undo_file_moves(payload.get("files", []), errors)
+        _undo_folder_covers(payload.get("folder_covers", []), errors)
     elif row["kind"] == "remove":
         restored = _undo_removes(conn, tracks)
     elif row["kind"] == "convert":
@@ -210,6 +216,10 @@ def undo_part(conn, change_id: int, tid: int, field: str) -> dict:
         prune_empty_dirs(Path(cur["path"]).parent, root_for(Path(cur["path"]).parent, get_library_roots()) or settings.music_dir)
         from core.covers import recheck_folders
         recheck_folders(conn, {str(Path(cur["path"]).parent), str(dest.parent)})
+    elif field == COVER:
+        if not Path(cur["path"]).exists():
+            raise ValueError(f"File missing: {cur['path']}")
+        restore_cover(conn, cur, snap.get(COVER))
     else:
         if not Path(cur["path"]).exists():
             raise ValueError(f"File missing: {cur['path']}")
@@ -217,7 +227,8 @@ def undo_part(conn, change_id: int, tid: int, field: str) -> dict:
         conn.execute(f"UPDATE tracks SET {field} = ?, tagged_at = ? WHERE id = ?", (snap.get(field), time.time(), tid))
     done = [*payload.get("undone_parts", []), [tid, field]]
     payload["undone_parts"] = done
-    whole = sum(len(v) for v in changes.values()) == len(done) and not payload.get("dirs")
+    whole = (sum(len(v) for v in changes.values()) == len(done) and not payload.get("dirs")
+             and not payload.get("folder_covers"))
     conn.execute("UPDATE change_log SET data = ?, undone = ? WHERE id = ?", (json.dumps(payload), int(whole), change_id))
     return {"undone": [tid, field], "change_undone": whole}
 
@@ -322,11 +333,16 @@ def _undo_tag_edits(conn, snapshots: list[dict], errors: list[dict],
         # ReplayGain / disc tags NULL = never read from the file (rows scanned before it was
         # read): leave the file's values alone. "" = read, and there were none.
         fields = [k for k in _WRITABLE if k not in READ_LATE_FIELDS or snap.get(k) is not None]
+        cover_back = False
         if changes is not None:
             mine = changes.get(str(snap["id"]), {})
             fields = [k for k in fields if k in mine and (snap["id"], k) not in (undone or set())]
+            cover_back = COVER in mine and (snap["id"], COVER) not in (undone or set()) and COVER in snap
         try:
-            write_tags(old_path, {k: snap.get(k) for k in fields})
+            if fields or changes is None:
+                write_tags(old_path, {k: snap.get(k) for k in fields})
+            if cover_back:
+                restore_cover(conn, {"id": snap["id"], "path": old_path}, snap[COVER])
         except Exception as exc:
             # The file may have moved back already: record where it is, so a
             # retry starts from there. The tags stay as they were.
@@ -350,6 +366,40 @@ def _undo_tag_edits(conn, snapshots: list[dict], errors: list[dict],
         for d in vacated:
             prune_empty_dirs(d, root_for(d, roots) or settings.music_dir)
     return restored
+
+
+def restore_cover(conn, row, token: str | None) -> None:
+    """Put a track's embedded cover back as a logged token had it ("none": no cover)."""
+    from core import coverstore
+    from core.covers import note_track
+    from core.tagger import remove_cover, write_cover
+    if not token or token == coverstore.NONE:
+        remove_cover(row["path"])
+        note_track(conn, row, None)
+    else:
+        mime, data = coverstore.get(token)
+        write_cover(row["path"], mime, data)
+        note_track(conn, row, data)
+
+
+def _undo_folder_covers(records: list[dict], errors: list[dict]) -> None:
+    """Folder images a write put in place: the new one goes to the trash, the old one comes back."""
+    from core import trash
+    for rec in reversed(records):
+        d = rec["dir"]
+        try:
+            if rec.get("new") and Path(rec["new"]).exists():
+                trash.move_in(rec["new"], f"cover_undone_{Path(rec['new']).name}")
+            if rec.get("old_trash"):
+                if not Path(rec["old_trash"]).exists():
+                    errors.append({"dir": d, "name": Path(d).name, "error": "old folder cover is no longer in the trash"})
+                    continue
+                if Path(rec["old"]).exists():
+                    errors.append({"dir": d, "name": Path(d).name, "error": f"something else is at {rec['old']} now"})
+                    continue
+                shutil.move(rec["old_trash"], rec["old"])
+        except OSError as exc:
+            errors.append({"dir": d, "name": Path(d).name, "error": f"folder cover: {exc}"})
 
 
 def _reinsert(conn, snap: dict) -> None:

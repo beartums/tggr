@@ -55,7 +55,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
       <div class="mbb-fields" id="mbb-fields">
         <span class="mbb-fields-h">Write</span>
         ${FIELDS.map(f => `<button type="button" class="tog" data-field="${f.key}" aria-pressed="true" title="Click to leave it out for every album">${f.label}</button>`).join('')}
-        <button type="button" class="tog" data-field="cover" aria-pressed="true" title="Written now, not staged; on per album only where it has no cover yet">Cover art</button>
+        <button type="button" class="tog" data-field="cover" aria-pressed="true" title="Staged with the tags; on per album only where it has no cover yet">Cover art</button>
         <span class="mbb-fields-h">Options</span>
         <button type="button" class="tog" id="mbb-orig" aria-pressed="true" title="The first release's year, not this edition's">Original year</button>
         <button type="button" class="tog" id="mbb-keep" aria-pressed="true" title="Off: replace the genre and composer tracks already have">Keep existing genre &amp; composer</button>
@@ -349,7 +349,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         if (coverOn(r)) {
           const res = await api.covers.set(r.a.track_ids, r.cover!.src)
           if (res.errors.length) throw new Error(`cover: ${res.errors[0].error}`)
-          covers++; done.push('cover written')
+          covers++; direct ||= !res.staged; done.push(res.staged ? 'cover staged' : 'cover written')
         }
         Object.assign(r, { status: 'staged', on: false, note: done.join(' · ') })
       } catch (e) { failed++; r.status = 'error'; r.note = [...done, errText(e)].join(' · ') }
@@ -358,8 +358,8 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
     }
     busy = false; renderAll()
     const parts = [albumsDone ? `MusicBrainz tags ${direct ? 'written to' : 'staged on'} ${tracks} track${tracks !== 1 ? 's' : ''} in ${albumsDone} album${albumsDone !== 1 ? 's' : ''}` : '',
-                   covers ? `${covers} cover${covers !== 1 ? 's' : ''} written` : ''].filter(Boolean)
-    if (parts.length) toast(`${parts.join(' · ')}${albumsDone && !direct ? ' — Review to write the tags' : ''}${failed ? ` · ${failed} failed` : ''}`, failed ? 'error' : 'success')
+                   covers ? `${covers} cover${covers !== 1 ? 's' : ''} ${direct ? 'written' : 'staged'}` : ''].filter(Boolean)
+    if (parts.length) toast(`${parts.join(' · ')}${(albumsDone || covers) && !direct ? ' — Review to write' : ''}${failed ? ` · ${failed} failed` : ''}`, failed ? 'error' : 'success')
     else if (failed) toast(`Match albums: ${failed} failed`, 'error')
     if (!failed) close()
   })
