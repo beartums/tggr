@@ -7,6 +7,7 @@ import { esc, fmtDuration } from './util'
 import { editToast, errText } from './staged'
 import { caa, hasArt } from './covers'
 import { state } from './state'
+import { idChanges, releaseWarning, changesTip } from './mbids'
 
 const FIELDS: { key: string; label: string; on: boolean }[] = [
   { key: 'title', label: 'Title', on: true }, { key: 'artist', label: 'Artist', on: true },
@@ -249,7 +250,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
           title="${off.has(c.mb_album_id) ? 'Left out: not scored. Click to bring it back.' : 'Not this one: leave it out (not scored; the next release is scored instead)'}">⊘</button>
         <button type="button" class="mb-cand${c.mb_album_id === openId ? ' mb-picked' : ''}" data-id="${esc(c.mb_album_id)}">
           <span class="mb-cand-title">${c.mb_album_id === openId ? '▾' : '▸'} ${esc(c.album)} <span class="ma-dim">· ${esc(c.artist ?? '')}</span>
-            ${c.tagged ? '<span class="mb-badge">tagged</span>' : ''}${c.added ? '<span class="mb-badge">just added</span>' : ''}${c.by_disc_id ? '<span class="mb-badge" title="MusicBrainz has this disc ID on the release: an exact match">disc ID</span>' : ''}</span>
+            ${c.tagged ? '<span class="mb-badge">tagged</span>' : ''}${c.added ? '<span class="mb-badge">just added</span>' : ''}${c.by_disc_id ? '<span class="mb-badge" title="MusicBrainz has this disc ID on the release: an exact match">disc ID</span>' : ''}${c.same_group && !c.tagged ? '<span class="mb-badge" title="Another edition of the release group your tracks are tagged with">same album</span>' : ''}</span>
           <span class="ma-dim">${[c.date, c.country, (c.formats ?? []).join(', '), c.type, c.discs && c.discs > 1 ? `${c.discs} discs` : '']
             .filter(Boolean).map(x => esc(String(x))).join(' · ')}</span>
           <span class="mb-cand-tracks">${badge(c)}<span class="${c.tracks === localCount ? 'mb-fit' : ''}">${c.tracks ?? '?'} tracks</span></span>
@@ -301,7 +302,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     $('#mb-release').innerHTML = `<strong>${esc(rel.album)}</strong> · ${esc(rel.album_artist ?? '')} ·
       ${esc(rel.date ?? '')}${rel.original_year && rel.original_year !== rel.year ? ` (original ${esc(rel.original_year)})` : ''} · ${m.release_tracks.length} tracks
       · ${rel.genre ? genres(rel.genre).map(g => `<button type="button" class="mbb-chip ${offGenres.has(g) ? 'mbb-off' : 'mbb-new'}" data-genre="${esc(g)}" title="Click to ${offGenres.has(g) ? 'include' : 'leave out'} this genre">${esc(g)}</button>`).join(' ')
-                    : '<span class="ma-dim">no genre on MusicBrainz</span>'}`
+                    : '<span class="ma-dim">no genre on MusicBrainz</span>'}${releaseWarning(m)}`
     const byKey = new Map(m.release_tracks.map(t => [t.key, t]))
     const counts = new Map<string, number>()
     for (const [id, k] of chosen) if (k && !skip.has(id)) counts.set(k, (counts.get(k) ?? 0) + 1)
@@ -321,6 +322,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     const badgeFor = (it: MbMatch['items'][number], k: string, dup: boolean) => {
       if (dup) return '<span class="mb-score mb-bad">used twice</span>'
       if (k !== it.key) return '<span class="mb-score">manual</span>'
+      if (it.by_id) return `<span class="mb-score mb-good mb-byid" title="Paired by the MusicBrainz ${it.by_id === 'mb_release_track_id' ? 'release-track' : 'recording'} ID the track already has">ID</span>`
       const sc = it.score
       const title = it.title_similarity != null ? ` title ${Math.round(it.title_similarity * 100)}%` : ''
       return `<span class="mb-score ${sc >= 0.75 ? 'mb-good' : sc >= 0.5 ? 'mb-ok' : 'mb-bad'}" title="Overall ${Math.round(sc * 100)}% —${title}">${Math.round(sc * 100)}%</span>`
@@ -332,6 +334,11 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     const pickYours = (t: MbReleaseTrack) => free.length
       ? `<select data-key="${esc(t.key)}" class="mb-pick"><option value="">— assign one of your tracks —</option>${free.map(it =>
           `<option value="${it.id}">${esc(it.track_number ?? '')} ${esc(it.title || it.filename)}</option>`).join('')}</select>` : ''
+    const mbOn = overlay.querySelector<HTMLInputElement>('#mb-fields input[data-field="mb"]')?.checked ?? false
+    const idWarn = (it: MbMatch['items'][number], t: MbReleaseTrack) => {
+      const cs = mbOn && !skip.has(it.id) ? idChanges(m, it, t) : []
+      return cs.length ? `<span class="mbid-chip" title="${esc('Replaces MusicBrainz IDs it already has:\n' + changesTip(cs))}">⚠ IDs</span>` : ''
+    }
     const row = (it: MbMatch['items'][number] | null, t: MbReleaseTrack | null) => {
       const k = it ? chosen.get(it.id) ?? null : null
       const dup = !!(it && k && (counts.get(k) ?? 0) > 1 && !skip.has(it.id))
@@ -339,7 +346,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
       return `<tr class="pr-row${it && skip.has(it.id) ? ' pr-excluded' : ''}${dup ? ' mb-dup' : ''}${!it || !t ? ' mb-half' : ''}">
         <td class="pr-check">${it && t ? `<input type="checkbox" data-id="${it.id}" ${skip.has(it.id) ? '' : 'checked'} />` : ''}</td>
         <td class="mb-side">${it ? yours(it) : '<span class="mb-none-side">none of your tracks</span>'}</td>
-        <td class="mb-link">${it && t ? badgeFor(it, t.key, dup) : '<span class="mb-score mb-none">—</span>'}</td>
+        <td class="mb-link">${it && t ? badgeFor(it, t.key, dup) + idWarn(it, t) : '<span class="mb-score mb-none">—</span>'}</td>
         <td class="mb-side">${t ? theirs(t) : '<span class="mb-none-side">no match on this release</span>'}
           ${t && dur !== null && dur > 10 ? `<div class="pr-msg">length differs by ${Math.round(dur)}s</div>` : ''}
           <div class="mb-pick-row">${it ? pickRelease(it, k) : t ? pickYours(t) : ''}</div></td></tr>`
@@ -357,7 +364,12 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     $('#mb-unmatched').innerHTML = left.length ? `<span class="ma-dim">${left.length} release track${left.length !== 1 ? 's' : ''} without one of yours · ${free.length} of yours without a match</span>` : ''
     const n = m.items.filter(it => chosen.get(it.id) && !skip.has(it.id)).length
     const dups = [...counts.values()].some(c => c > 1)
-    sumEl.innerHTML = dups ? '<span class="pr-bad">Two tracks point at the same release track</span>' : `${n} of ${m.items.length} tracks`
+    const replacing = mbOn ? m.items.filter(it => {
+      const k = chosen.get(it.id)
+      return k && !skip.has(it.id) && idChanges(m, it, byKey.get(k)).length
+    }).length : 0
+    sumEl.innerHTML = dups ? '<span class="pr-bad">Two tracks point at the same release track</span>'
+      : `${n} of ${m.items.length} tracks${replacing ? ` · <span class="mbid-sum" title="Their MusicBrainz IDs change: hover ⚠ IDs on a row for which">⚠ ${replacing} replace MusicBrainz IDs</span>` : ''}`
     const anyField = [...overlay.querySelectorAll<HTMLInputElement>('#mb-fields input[data-field]')].some(cb => cb.checked)
     const cover = coverOn()
     goBtn.disabled = !n || dups || (!anyField && !cover)

@@ -119,6 +119,9 @@ function fmtVal(v: string | null): string {
 const base = (p: string) => p.split('/').pop() ?? p
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/'))
 
+/** A MusicBrainz ID that replaces one the file already has (not one filled in where empty). */
+const replacesMbId = (l: StagedLine) => l.kind === 'tag' && /^mb_/.test(l.field) && !!l.old && !!l.new && l.old !== l.new
+
 /** One compact line for one change. */
 function lineHtml(l: StagedLine, failures: Map<string, string>): string {
   let what: string, from: string, to: string
@@ -149,12 +152,14 @@ function lineHtml(l: StagedLine, failures: Map<string, string>): string {
   const x = l.kind === 'folder' ? `data-dir="${esc(l.src)}"`
     : l.kind === 'folder_cover' ? `data-fcover="${esc(l.dir)}"`
     : `data-track="${l.id}" data-field="${l.kind === 'path' ? 'path' : esc(l.field)}"`
-  return `<li class="rv-line${err ? ' rv-failed' : ''}">
+  const mbid = replacesMbId(l)
+  return `<li class="rv-line${err ? ' rv-failed' : ''}${mbid ? ' rv-mbid' : ''}">
       <button type="button" class="rv-x" ${x} title="Don't write this one: drop it from what's staged (the file is untouched)" aria-label="Discard this change">✕</button>
       <span class="rv-what">${what}</span>
       <span class="rv-from">${from}</span><span class="rv-arrow">→</span><span class="rv-to">${to}</span>
       ${err ? `<span class="rv-note rv-err">⚠ ${esc(err)}</span>` : ''}
       ${shared ? '<span class="rv-note rv-warn">leaving Shared: unmonitor in Lidarr first</span>' : ''}
+      ${mbid ? '<span class="rv-note rv-warn" title="Players and Aurral identify albums and tracks by these IDs">⚠ replaces a MusicBrainz ID</span>' : ''}
     </li>`
 }
 
@@ -231,11 +236,13 @@ export async function openReview(onChanged: () => Promise<void>, only?: { ids: n
       const li = document.createElement('li')
       li.className = 'rv-action' + (isOpen ? ' rv-open' : '')
       const when = g.ts ? new Date(g.ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+      const mbids = g.details ? g.lines.filter(replacesMbId).length : 0
       li.innerHTML = `
         <div class="rv-head" data-key="${g.key}">
           <span class="rv-caret">${isOpen ? '▾' : '▸'}</span>
           <span class="rv-summary">${esc(g.summary)}</span>
           <span class="rv-meta">${n.toLocaleString()} change${n !== 1 ? 's' : ''}${when ? ' · ' + esc(when) : ''}</span>
+          ${mbids ? `<span class="mbid-chip" title="${mbids.toLocaleString()} MusicBrainz ID${mbids !== 1 ? 's' : ''} replace ones the files already have: open it to see which">⚠ ${mbids.toLocaleString()} MusicBrainz ID${mbids !== 1 ? 's' : ''}</span>` : ''}
           ${g.undo ? '<button class="btn btn-ghost btn-sm rv-undo" title="Undo the newest staged action: what it replaced comes back (files are untouched)">↶ Undo</button>' : ''}
           ${g.key.startsWith('s') && g.details ? `<button class="btn btn-ghost btn-sm rv-discard" data-step="${g.key.slice(1)}" title="Drop what this action staged, whichever action it is; changes staged by other actions stay">Discard</button>` : ''}
         </div>

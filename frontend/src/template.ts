@@ -492,7 +492,7 @@ export const APP_HTML = `
                 <button id="normalize-case-btn" class="ib-mi" type="button" role="menuitem">Normalize case</button>
                 <button id="autonumber-btn" class="ib-mi" type="button" role="menuitem" title="Number selected tracks 1…N in filename order">Auto-number</button>
                 <button id="find-replace-btn" class="ib-mi" type="button" role="menuitem" title="Find and replace in one tag across the selection — plain text or regex with capture groups, previewed">Find / replace…</button>
-                <button id="fill-album-btn" class="ib-mi" type="button" role="menuitem" title="Copy album, album artist, year, genre, label, MusicBrainz album IDs and cover art from the tracks that have them to the tracks in the same folder where they are empty — previewed; tags staged, covers written at once">Fill album tags…</button>
+                <button id="fill-album-btn" class="ib-mi" type="button" role="menuitem" title="Copy album, album artist, year, genre, label, MusicBrainz album IDs and cover art from the tracks that have them to the tracks in the same folder where they are empty — previewed, then staged as one step">Fill album tags…</button>
                 <button id="parse-names-btn" class="ib-mi" type="button" role="menuitem" title="Read tags from the file and folder names with a pattern like %artist%/%album%/%track% - %title% — previewed, then staged">Tags from names…</button>
                 <hr>
                 <button id="lyrics-btn" class="ib-mi" type="button" role="menuitem" title="Fetch lyrics (synced when available) from LRCLIB — reviewed, then staged">Lyrics…</button>
@@ -587,7 +587,7 @@ export const APP_HTML = `
       </div>
       <div id="editor-file" class="editor-file" hidden></div>
       <form id="tag-form" class="tag-form" autocomplete="off">
-        <div class="cover-section">
+        <div class="cover-section" data-fld="cover">
           <div class="cover-preview" id="cover-preview">
             <img id="cover-img" alt="Cover art" />
             <div id="cover-placeholder" class="cover-placeholder">♪</div>
@@ -596,7 +596,7 @@ export const APP_HTML = `
           <div id="source-chips" class="source-chips" hidden></div>
         </div>
         <audio id="player" class="editor-player" controls preload="none" hidden></audio>
-        <div id="spectro-section" class="spectro-section" hidden>
+        <div id="spectro-section" class="spectro-section" data-fld="spectrogram" hidden>
           <button type="button" id="spectro-btn" class="btn btn-ghost btn-sm">Spectrogram ▾</button>
           <div id="spectro-wrap" class="spectro-wrap" hidden>
             <div class="spectro-frame">
@@ -606,24 +606,42 @@ export const APP_HTML = `
             <div id="spectro-status" class="spectro-status"></div>
           </div>
         </div>
-        <label class="field-label">Title<input name="title" type="text" /></label>
-        <label class="field-label">Artist<input name="artist" type="text" /></label>
-        <label class="field-label">Album<input name="album" type="text" /></label>
-        <label class="field-label">Album Artist<input name="album_artist" type="text" /></label>
-        <label class="field-label">Year<input name="year" type="text" maxlength="4" /></label>
-        <label class="field-label">Track #<input name="track_number" type="text" /></label>
-        <label class="field-label">Disc #<input name="disc_number" type="text" /></label>
-        <label class="field-label">Genre<input name="genre" type="text" /></label>
-        <label class="field-label">Composer<input name="composer" type="text" /></label>
-        <label class="field-label">BPM<input name="bpm" type="text" inputmode="numeric" /></label>
-        <label class="field-label">Label<input name="label" type="text" /></label>
-        <label class="field-check"><input name="compilation" type="checkbox" /><span>Part of a compilation</span></label>
-        <label class="field-label">Comment<textarea name="comment" rows="3"></textarea></label>
-        <label class="field-label"><span class="field-label-row">Lyrics <button type="button" id="lyrics-search-btn" class="btn btn-link btn-sm" title="Search LRCLIB for this track by hand">Search…</button></span><textarea name="lyrics" rows="4"></textarea></label>
+        <!-- Each data-fld can be hidden (Fields… in the header); data-fold blocks collapse. editorfields.ts -->
+        <div class="fld" data-fld="title"><label class="field-label">Title<input name="title" type="text" /></label></div>
+        <div class="fld" data-fld="artist"><label class="field-label">Artist<input name="artist" type="text" /></label></div>
+        <div class="fld" data-fld="album"><label class="field-label">Album<input name="album" type="text" /></label></div>
+        <div class="fld" data-fld="album_artist"><label class="field-label">Album Artist<input name="album_artist" type="text" /></label></div>
+        <div class="fld" data-fld="year"><label class="field-label">Year<input name="year" type="text" maxlength="4" /></label></div>
+        <div class="fld-row">
+          <div class="fld" data-fld="track_number"><label class="field-label">Track #<input name="track_number" type="text" /></label></div>
+          <div class="fld" data-fld="disc_number"><label class="field-label">Disc #<input name="disc_number" type="text" /></label></div>
+          <div class="fld" data-fld="bpm"><label class="field-label">BPM<input name="bpm" type="text" inputmode="numeric" /></label></div>
+        </div>
+        <div class="fld" data-fld="genre"><label class="field-label">Genre<input name="genre" type="text" /></label></div>
+        <div class="fld" data-fld="composer"><label class="field-label">Composer<input name="composer" type="text" /></label></div>
+        <div class="fld" data-fld="label"><label class="field-label">Label<input name="label" type="text" /></label></div>
+        <div class="fld" data-fld="compilation"><label class="field-check"><input name="compilation" type="checkbox" /><span>Part of a compilation</span></label></div>
+        <div class="fld fld-fold" data-fld="comment" data-fold="comment">
+          <div class="field-label-row fld-head"><button type="button" class="fld-fold-btn" aria-expanded="true">Comment</button><span class="fld-set" hidden></span></div>
+          <label class="field-label fld-body"><textarea name="comment" rows="3" aria-label="Comment"></textarea></label>
+        </div>
+        <div class="fld fld-fold" data-fld="lyrics" data-fold="lyrics">
+          <div class="field-label-row fld-head"><button type="button" class="fld-fold-btn" aria-expanded="true">Lyrics</button><span class="fld-set" hidden></span>
+            <button type="button" id="lyrics-search-btn" class="btn btn-link btn-sm fld-head-end" title="Search LRCLIB for this track by hand">Search…</button></div>
+          <label class="field-label fld-body"><textarea name="lyrics" rows="4" aria-label="Lyrics"></textarea></label>
+        </div>
+        <div class="fld fld-fold" data-fld="mb_ids" data-fold="mb_ids">
+          <div class="field-label-row fld-head"><button type="button" class="fld-fold-btn" aria-expanded="true">MusicBrainz IDs</button><span class="fld-set" hidden></span></div>
+          <dl class="fld-body mbid-list" id="editor-mbids"></dl>
+        </div>
         <div id="editor-rename-preview" class="rename-preview" hidden></div>
         <div class="tag-form-actions">
           <button type="submit" class="btn btn-primary">Save</button>
           <button type="button" id="revert-btn" class="btn btn-ghost">Revert</button>
+          <div class="col-picker-wrap editor-fields-wrap">
+            <button id="editor-fields-btn" class="btn btn-ghost btn-sm" type="button" title="Choose which fields this panel shows" aria-label="Choose fields">⚙ Fields</button>
+            <div id="editor-fields" class="col-picker editor-fields-pop" hidden></div>
+          </div>
         </div>
       </form>
     </aside>

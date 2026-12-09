@@ -121,3 +121,25 @@ def test_label_roundtrip(make_audio, ext):
     assert read_tags(path)["label"] == "Columbia"
     write_tags(path, {"label": ""})
     assert read_tags(path)["label"] is None
+
+
+@pytest.mark.parametrize("ext", FORMATS)
+def test_comment_roundtrip(make_audio, ext):
+    """A comment reads and writes in every format (MP3: the COMM frame with no description)."""
+    path = make_audio(ext)
+    write_tags(path, {"comment": "ripped 2024"})
+    assert read_tags(path)["comment"] == "ripped 2024"
+    write_tags(path, {"comment": ""})
+    assert read_tags(path)["comment"] is None
+
+
+def test_mp3_comment_keeps_itunes_comments(make_audio):
+    from mutagen.id3 import ID3, COMM
+    path = make_audio(".mp3")
+    write_tags(path, {"title": "x"})
+    id3 = ID3(path)
+    id3.add(COMM(encoding=3, lang="eng", desc="iTunNORM", text=["00000 0000"]))
+    id3.save()
+    write_tags(path, {"comment": "mine"})
+    write_tags(path, {"comment": ""})
+    assert [f.desc for f in ID3(path).getall("COMM")] == ["iTunNORM"]

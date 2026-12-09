@@ -8,6 +8,7 @@
 import { api, CoverAlbum, MbMatch, MbReleaseTrack } from './api'
 import { caa, hasArt, openChangeCover, CoverSrc } from './covers'
 import { toast } from './toast'
+import { idChanges, releaseWarning, changesTip } from './mbids'
 import { esc } from './util'
 import { errText, shortPath } from './staged'
 import { openMbAlbum, KEEP } from './mbalbum'
@@ -171,6 +172,16 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         return `<button type="button" class="mbb-line${off ? ' mbb-line-off' : ''}" data-chip="${f}" title="${esc(`${tip}\n\n${why}`)}" ${fieldOn(f) && !busy ? '' : 'disabled'}>
           <span class="mbb-l">${label}</span><span class="mbb-now">${diffs.length} of ${paired.length} differ</span><span class="mbb-arrow">→</span><span class="mbb-next">MusicBrainz</span></button>`
       }
+      // MusicBrainz IDs: a warning when they replace IDs the tracks already have.
+      const mbLine = () => {
+        const changed = paired.map(it => ({ it, cs: idChanges(m, it, m.release_tracks.find(t => t.key === it.key)) })).filter(x => x.cs.length)
+        if (!changed.length) return line('mb', 'MusicBrainz IDs', null, 'added where missing')
+        const off = !fieldOn('mb') || r.off.has('mb')
+        const tip = changed.slice(0, 6).map(x => `${x.it.title || x.it.filename}\n${changesTip(x.cs)}`).join('\n\n') + (changed.length > 6 ? `\n\n+${changed.length - 6} more` : '')
+        const why = !fieldOn('mb') ? 'Off for every album (Write, above)' : `Click to ${off ? 'write them' : 'leave them out'} for this album`
+        return `<button type="button" class="mbb-line mbid-line${off ? ' mbb-line-off' : ''}" data-chip="mb" title="${esc(`${tip}\n\n${why}`)}" ${fieldOn('mb') && !busy ? '' : 'disabled'}>
+          <span class="mbb-l">MusicBrainz IDs</span><span class="mbb-now">⚠ ${changed.length} of ${paired.length} tracks have others</span><span class="mbb-arrow">→</span><span class="mbb-next">replaced</span></button>`
+      }
       const num = (x: string | number | null | undefined) => x == null ? '' : String(x).split('/')[0].replace(/^0+(?=\d)/, '')
       const titleLine = trackLine('title', 'Titles', it => it.title ?? '', t => t.title ?? '')
       const artistLine = trackLine('artist', 'Track artists', it => it.artist ?? '', t => t.artist ?? '')
@@ -186,7 +197,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         discChanges ? line('disc_number', 'Disc #', discNow || null, discNext) : (discNext ? (sameAs.push('Disc #'), '') : ''),
         genreLine,
         line('composer', 'Composer', curComp || null, comp),
-        line('mb', 'MusicBrainz IDs', null, 'added to every track'),
+        mbLine(),
       ].join('')
       same = sameAs.length ? `<div class="mbb-same">Already the same: ${sameAs.join(', ')}</div>` : ''
       const newCover = r.cover
@@ -205,7 +216,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
       <td class="bc-check"><input type="checkbox" ${r.on ? 'checked' : ''} ${usable(r) ? '' : 'disabled'} aria-label="Stage this album" /></td>
       <td class="bc-album">
         <div class="mbb-head"><div class="mbb-covers">${covers}</div><div class="mbb-id">${title}</div><div class="mbb-score-wrap">${score}</div></div>
-        ${m ? `<div class="mbb-release">MusicBrainz: <strong>${esc(m.release.album ?? '')}</strong>${m.release.album_artist ? ` · ${esc(m.release.album_artist)}` : ''}${r.paired < GOOD ? ' <span class="mb-bad-note">— weak match, check it with Review…</span>' : ''}</div>` : ''}
+        ${m ? `<div class="mbb-release">MusicBrainz: <strong>${esc(m.release.album ?? '')}</strong>${m.release.album_artist ? ` · ${esc(m.release.album_artist)}` : ''}${r.paired < GOOD ? ' <span class="mb-bad-note">— weak match, check it with Review…</span>' : ''}</div>${releaseWarning(m)}` : ''}
         ${lines ? `<div class="mbb-lines">${lines}</div>` : ''}${same}
         ${status ? `<div>${status}</div>` : ''}${r.status === 'staged' ? `<div class="bc-done">✓ ${esc(r.note || 'Staged')}</div>` : ''}${r.marked && r.status === 'found' ? '<div class="bc-done">✓ Marked not on MusicBrainz</div>' : ''}</td>
       <td class="mbb-actions"><button type="button" class="btn btn-ghost btn-sm" data-review ${r.status === 'staged' || busy ? 'disabled' : ''} title="Match it track by track">Review…</button>

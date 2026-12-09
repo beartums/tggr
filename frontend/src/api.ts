@@ -391,6 +391,7 @@ export interface LookupResult {
   mb_album_artist_id: string | null
   score: number
   source: string
+  tagged?: boolean                  // the recording the track is already tagged with
 }
 
 export interface MbRelease {
@@ -440,22 +441,30 @@ export interface MbCandidate {
   mb_album_id: string; album: string; artist: string | null; date: string | null; country: string | null
   formats: string[]; discs: number | null; tracks: number | null; type: string | null; score: number; tagged?: boolean
   added?: boolean; by_disc_id?: boolean
+  rg_id?: string | null; same_group?: boolean   // an edition of the release group the tracks are tagged with
 }
 
 export interface MbReleaseTrack {
   key: string; disc: number; position: number; number: string | null; title: string; artist: string | null
   mb_artist_id: string | null; mb_track_id: string | null; duration: number | null; composer?: string | null
+  mb_release_track_id?: string | null
 }
+
+export type MbIdField = 'mb_track_id' | 'mb_artist_id' | 'mb_album_id' | 'mb_album_artist_id' | 'mb_release_group_id' | 'mb_release_track_id'
 
 export interface MbMatch {
   release: { mb_album_id: string; album: string; album_artist: string | null; date: string | null
-             year: string | null; original_year: string | null; country: string | null; discs: number; genre?: string | null; rg_id?: string | null }
+             year: string | null; original_year: string | null; country: string | null; discs: number; genre?: string | null; rg_id?: string | null
+             mb_album_artist_id?: string | null }
   release_tracks: MbReleaseTrack[]
   items: { id: number; filename: string; title: string | null; artist: string | null; track_number: string | null
            disc_number: string | null; duration: number | null; key: string | null; score: number
-           title_similarity: number | null; genre?: string | null; composer?: string | null }[]
+           title_similarity: number | null; genre?: string | null; composer?: string | null
+           by_id?: 'mb_release_track_id' | 'mb_track_id' | null   // paired by a MusicBrainz ID it already had
+           mb?: Partial<Record<MbIdField, string>> }[]             // its MusicBrainz IDs now (set ones only)
   unmatched: string[]
-  current?: { album: string | null; album_artist: string | null; year: string | null; genre: string | null }
+  current?: { album: string | null; album_artist: string | null; year: string | null; genre: string | null
+              mb_album_id?: string | null; mb_release_group_id?: string | null; mb_album_artist_id?: string | null }
 }
 
 export interface LyricsItem {

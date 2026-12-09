@@ -2205,3 +2205,41 @@ button.scan-status[hidden] { display: none; }
 
 /* Staged / replaced cover art in Review and History */
 .rv-cover { width: 36px; height: 36px; object-fit: cover; border-radius: 3px; vertical-align: middle; }
+
+/* MusicBrainz IDs a match replaces (frontend/src/mbids.ts): a warning, not "staged" */
+:root { --mbid: #db6d28; --mbid-dim: rgba(219, 109, 40, 0.14); }
+.mbid-chip { display: inline-block; font-size: 10px; padding: 1px 6px; margin-left: 6px; border-radius: 999px; border: 1px solid var(--mbid); color: var(--mbid); white-space: nowrap; cursor: help; }
+.mbid-warn { margin-top: 6px; padding: 4px 8px; border-left: 3px solid var(--mbid); background: var(--mbid-dim); color: var(--text); font-size: 12px; }
+.mbid-warn-soft { border-left-color: var(--staged); background: var(--staged-dim); }
+.mbid-sum { color: var(--mbid); }
+.rv-line.rv-mbid .rv-to { color: var(--mbid); }
+.rv-line .rv-warn + .rv-warn { margin-left: 6px; }
+.mbb-line.mbid-line .mbb-now { color: var(--mbid); }
+.mb-score.mb-byid { letter-spacing: .04em; }
+
+/* Details panel: fields the user hid, the small-field row, folded blocks (editorfields.ts) */
+.tag-form .fld-off { display: none !important; }
+.tag-form .fld[hidden] { display: none; }
+.tag-form .fld { display: flex; flex-direction: column; gap: 4px; }
+.tag-form .fld-row { display: flex; gap: 8px; }
+.tag-form .fld-row > .fld { flex: 1; min-width: 0; }
+.fld-head { gap: 6px; justify-content: flex-start; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+.fld-head .fld-head-end { margin-left: auto; text-transform: none; letter-spacing: normal; }
+.fld-fold-btn { all: unset; cursor: pointer; }
+.fld-fold-btn::before { content: '▾ '; }
+.fld-folded .fld-fold-btn::before { content: '▸ '; }
+.fld-fold-btn:hover { color: var(--text); }
+.fld-fold-btn:focus-visible { outline: 2px solid var(--accent); border-radius: 3px; }
+.fld-set { color: var(--accent); font-size: 10px; cursor: help; }
+.fld-folded .fld-body { display: none; }
+.fld-fold .fld-body.field-label .field-lock { top: -22px; right: 0; }
+.fld-fold[data-fld="lyrics"] .fld-body.field-label .field-lock { right: 64px; }
+.mbid-list { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: 12px; }
+.mbid-list dt { color: var(--text-muted); }
+.mbid-list dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mbid-list a { color: var(--accent); text-decoration: none; font-family: ui-monospace, monospace; }
+.editor-fields-wrap { margin-left: auto; }
+.editor-fields-pop { right: 0; left: auto; top: auto; bottom: calc(100% + 6px); min-width: 230px; padding: 8px; }
+.editor-fields-title { font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
+.editor-fields-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.editor-fields-foot { margin-top: 6px; text-align: right; }

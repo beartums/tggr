@@ -39,12 +39,17 @@ def _norm_title(s: str | None) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in (s or "").lower()).split())
 
 
-def pick_release(releases: list[dict], prefer_album: str | None = None) -> dict:
+def pick_release(releases: list[dict], prefer_album: str | None = None, prefer_id: str | None = None) -> dict:
     """
-    The release a recording's tags should come from: the one titled like the
-    file's album tag, else an official album over compilations, singles and
-    bootlegs, earliest first. MusicBrainz lists them in no useful order.
+    The release a recording's tags should come from: the one the file is
+    already tagged with (prefer_id), else the one titled like the file's album
+    tag, else an official album over compilations, singles and bootlegs,
+    earliest first. MusicBrainz lists them in no useful order.
     """
+    if prefer_id:
+        same = next((r for r in releases if r.get("id") == prefer_id), None)
+        if same:
+            return same
     want = _norm_title(prefer_album)
 
     def rank(rel: dict) -> tuple:
@@ -58,9 +63,10 @@ def pick_release(releases: list[dict], prefer_album: str | None = None) -> dict:
     return min(releases, key=rank) if releases else {}
 
 
-def recording_to_metadata(rec: dict, *, source: str, score: float, prefer_album: str | None = None) -> TrackMetadata:
+def recording_to_metadata(rec: dict, *, source: str, score: float, prefer_album: str | None = None,
+                          prefer_release: str | None = None) -> TrackMetadata:
     """Convert a MusicBrainz recording dict into a normalised TrackMetadata."""
-    release = pick_release(rec.get("release-list") or [], prefer_album)
+    release = pick_release(rec.get("release-list") or [], prefer_album, prefer_release)
     credit = (rec.get("artist-credit") or [{}])[0]
     artist_info = credit.get("artist", {}) if isinstance(credit, dict) else {}
     release_credits = release.get("artist-credit") or []
@@ -135,15 +141,21 @@ class MusicBrainzProvider(MetadataProvider):
             for rec in resp.get("recording-list", [])
         ]
 
-    async def lookup_by_id(self, recording_id: str) -> TrackMetadata | None:
-        return await asyncio.to_thread(self._lookup_sync, recording_id)
+    async def lookup_by_id(self, recording_id: str, prefer_release: str | None = None,
+                           prefer_album: str | None = None) -> TrackMetadata | None:
+        return await asyncio.to_thread(self._lookup_sync, recording_id, prefer_release, prefer_album)
 
-    def _lookup_sync(self, recording_id: str) -> TrackMetadata | None:
+    def _lookup_sync(self, recording_id: str, prefer_release: str | None = None,
+                     prefer_album: str | None = None) -> TrackMetadata | None:
         try:
             resp = _with_retry(musicbrainzngs.get_recording_by_id, recording_id, includes=_MB_INCLUDES)
         except Exception:
             return None
-        return recording_to_metadata(resp.get("recording", {}), source="musicbrainz", score=1.0)
+        rec = resp.get("recording") or {}
+        if not rec.get("id"):
+            return None
+        return recording_to_metadata(rec, source="musicbrainz", score=1.0,
+                                     prefer_album=prefer_album, prefer_release=prefer_release)
 
     async def list_releases(self, recording_id: str) -> list[dict]:
         return await asyncio.to_thread(self._releases_sync, recording_id)
@@ -190,6 +202,7 @@ def _candidate(rel: dict, score: float | None = None) -> dict:
         "tracks": int(rel["medium-track-count"]) if rel.get("medium-track-count") else
                   sum(int(m.get("track-count") or 0) for m in media) or None,
         "type": (rel.get("release-group") or {}).get("primary-type") or (rel.get("release-group") or {}).get("type"),
+        "rg_id": (rel.get("release-group") or {}).get("id"),
         "score": score if score is not None else int(rel.get("ext:score", 0)) / 100.0,
     }
 
@@ -231,6 +244,17 @@ def find_artist(name: str) -> tuple[str, str | None]:
     if len(same) == 1:
         return "linked", same[0]["id"]
     return ("ambiguous" if same else "unknown"), None
+
+
+def releases_in_group(rg_id: str, limit: int = 50) -> list[dict]:
+    """Every release (edition) in a release group: the albums tracks tagged with
+    that group can be, before any search."""
+    try:
+        resp = _with_retry(musicbrainzngs.browse_releases, release_group=rg_id, limit=limit,
+                           includes=["artist-credits", "media", "release-groups"])
+    except Exception:
+        return []
+    return [_candidate(rel, 1.0) for rel in resp.get("release-list") or []]
 
 
 def releases_by_discid(discid: str) -> list[dict]:

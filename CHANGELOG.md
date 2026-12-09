@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **MusicBrainz IDs come first when matching.** Match album pairs a track with
+  the release track its MusicBrainz IDs name (release track, else recording)
+  before looking at titles, numbers or lengths, and marks those pairs **ID**.
+  Its release list starts with the release the tracks are tagged with, then
+  the other editions of their release group (**same album**), then search
+  results. Lookup puts the recording the track is tagged with first
+  (**tagged**), on its tagged release.
+- **Changing MusicBrainz IDs is flagged.** Anywhere a match would replace an
+  ID a track already has (not fill one in): **⚠ IDs** on the row in Match
+  album, Lookup and Auto-fix (hover for old → new), a count in the footer, a
+  banner when the release is another edition or a different album altogether,
+  a line in bulk Match albums, and in **Review** a count on the action and
+  **⚠ replaces a MusicBrainz ID** on each line.
+- **The details panel can be set up.** **⚙ Fields** (beside Save) chooses
+  which fields it shows, cover and spectrogram included. Track #, Disc # and
+  BPM share one line. Comment, Lyrics and a new read-only **MusicBrainz IDs**
+  block (linked to musicbrainz.org) fold to one line with a dot when they hold
+  something (◐ when the selected tracks differ). Kept per browser.
+- **Fix: MP3 comments.** tggr never read an MP3's comment and failed to write
+  one. The next full scan re-reads every file once to pick up existing comments
+  (iTunes' own comment frames are kept).
+
 - **Cover art is staged, reviewed and undoable**, like tags. Covers…, Change
   Cover…, Match album(s) and Fill album tags no longer write art straight away:
   each change waits in **Review** with old → new thumbnails (per track, and per

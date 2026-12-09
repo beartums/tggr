@@ -6,8 +6,10 @@ and duration; pairs are taken greedily, best first, so every track and every
 release track is used at most once. A pair is only proposed when the TITLES
 agree (similarity >= TITLE_MIN): a matching number or length alone says
 nothing about which song it is. A track without a title tag is compared by
-its file name (leading number dropped). The user can reassign any pair
-before anything is staged -- this only proposes.
+its file name (leading number dropped). MusicBrainz IDs come first: a track
+already tagged with a release track's ID (or its recording's) is paired with
+it before any of that. The user can reassign any pair before anything is
+staged -- this only proposes.
 """
 from __future__ import annotations
 
@@ -129,12 +131,36 @@ def _score_by_position(local: dict, mb: dict, disc: int, num: int) -> float:
     return round(s + 0.4, 3) if diff <= 3 else round(s + 0.2, 3) if diff <= 10 else 0.0
 
 
+# A MusicBrainz ID the file already has outranks anything read from its tags:
+# the same release track is certain, the same recording nearly so.
+ID_SCORES = (("mb_release_track_id", 1.0), ("mb_track_id", 0.98))
+
+
+def id_match(local: dict, mb: dict) -> str | None:
+    """Which MusicBrainz ID pairs `local` with release track `mb` ("mb_release_track_id",
+    "mb_track_id"), or None."""
+    for field, _ in ID_SCORES:
+        if local.get(field) and local.get(field) == mb.get(field):
+            return field
+    return None
+
+
 def match(local: list[dict], release_tracks: list[dict]) -> dict[int, tuple[str | None, float]]:
-    """{track id: (release track key or None, score)}."""
-    pairs = sorted(((score(l, m), l["id"], m["key"]) for l in local for m in release_tracks
-                    if unnamed(l) or title_similarity(l, m) >= TITLE_MIN), reverse=True)
+    """{track id: (release track key or None, score)}. Tracks whose MusicBrainz IDs
+    name a release track are paired with it first, whatever their tags say."""
     out: dict[int, tuple[str | None, float]] = {}
     used: set[str] = set()
+    for field, sc in ID_SCORES:
+        for l in local:
+            if l["id"] in out or not l.get(field):
+                continue
+            m = next((m for m in release_tracks if m["key"] not in used and m.get(field) == l[field]), None)
+            if m:
+                out[l["id"]] = (m["key"], sc)
+                used.add(m["key"])
+    pairs = sorted(((score(l, m), l["id"], m["key"]) for l in local for m in release_tracks
+                    if l["id"] not in out and m["key"] not in used
+                    and (unnamed(l) or title_similarity(l, m) >= TITLE_MIN)), reverse=True)
     for sc, tid, key in pairs:
         if sc < MIN_SCORE:
             break
@@ -159,6 +185,9 @@ def quality(local: list[dict], release_tracks: list[dict]) -> dict:
     return {"quality": round(q, 3), "matched": matched, "local": len(local),
             "release_tracks": len(release_tracks), "pairs": pairs}
 
+
+MB_IDS = ("mb_track_id", "mb_artist_id", "mb_album_id", "mb_album_artist_id",
+          "mb_release_group_id", "mb_release_track_id")
 
 FIELDS = ("title", "artist", "album", "album_artist", "year", "track_number", "disc_number",
           "mb_track_id", "mb_artist_id", "mb_album_id", "mb_album_artist_id",
