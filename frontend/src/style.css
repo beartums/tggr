@@ -2212,6 +2212,9 @@ button.scan-status[hidden] { display: none; }
 .mbid-warn { margin-top: 6px; padding: 4px 8px; border-left: 3px solid var(--mbid); background: var(--mbid-dim); color: var(--text); font-size: 12px; }
 .mbid-warn-soft { border-left-color: var(--staged); background: var(--staged-dim); }
 .mbid-sum { color: var(--mbid); }
+.dupl-chip { display: inline-block; font-size: 10px; padding: 1px 6px; margin-left: 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-muted); white-space: nowrap; cursor: help; }
+.dupl-chip.dupl-new { border-color: var(--warning, #d29922); color: var(--warning, #d29922); }
+.dupl-sum { color: var(--warning, #d29922); }
 .rv-line.rv-mbid .rv-to { color: var(--mbid); }
 .rv-line .rv-warn + .rv-warn { margin-left: 6px; }
 .mbb-line.mbid-line .mbb-now { color: var(--mbid); }

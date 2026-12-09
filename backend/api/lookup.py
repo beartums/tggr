@@ -235,7 +235,7 @@ from pydantic import BaseModel
 
 from difflib import SequenceMatcher
 
-from core import albummatch, covers, staging
+from core import albummatch, covers, duplicates, staging
 from core.providers import musicbrainz as mbp
 
 
@@ -493,6 +493,15 @@ async def album_match(req: AlbumMatch):
                       "disc_number": t.get("disc_number"), "duration": t.get("duration"),
                       "key": key, "score": sc, "by_id": albummatch.id_match(t, mb) if mb else None,
                       "mb": {f: t.get(f) for f in albummatch.MB_IDS if t.get(f)}})
+    by_key = {r["key"]: r for r in rel["tracks"]}
+    proposed = {i["id"]: {"title": by_key[i["key"]].get("title"), "artist": by_key[i["key"]].get("artist"),
+                          "album": rel.get("album"), "mb_track_id": by_key[i["key"]].get("mb_track_id")}
+                for i in items if i["key"] in by_key}
+    with db() as conn:
+        dups = duplicates.preview(conn, tracks, proposed)
+    for i in items:
+        if i["id"] in dups:
+            i["dup"] = dups[i["id"]]
     used = {i["key"] for i in items if i["key"]}
     release = {k: v for k, v in rel.items() if k not in ("tracks", "tag_list")}
     current = {f: _common(tracks, f) for f in ("album", "album_artist", "year", "genre",

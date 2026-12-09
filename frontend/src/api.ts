@@ -452,6 +452,11 @@ export interface MbReleaseTrack {
 
 export type MbIdField = 'mb_track_id' | 'mb_artist_id' | 'mb_album_id' | 'mb_album_artist_id' | 'mb_release_group_id' | 'mb_release_track_id'
 
+export interface MbDup {
+  pct: number; new: boolean   // new: not a duplicate before the match
+  with: { id: number; path: string; title: string | null; album: string | null; pct: number; new: boolean; in_selection: boolean }[]
+}
+
 export interface MbMatch {
   release: { mb_album_id: string; album: string; album_artist: string | null; date: string | null
              year: string | null; original_year: string | null; country: string | null; discs: number; genre?: string | null; rg_id?: string | null
@@ -461,7 +466,8 @@ export interface MbMatch {
            disc_number: string | null; duration: number | null; key: string | null; score: number
            title_similarity: number | null; genre?: string | null; composer?: string | null
            by_id?: 'mb_release_track_id' | 'mb_track_id' | null   // paired by a MusicBrainz ID it already had
-           mb?: Partial<Record<MbIdField, string>> }[]             // its MusicBrainz IDs now (set ones only)
+           mb?: Partial<Record<MbIdField, string>>              // its MusicBrainz IDs now (set ones only)
+           dup?: MbDup }[]                                     // would be a duplicate once matched (core/duplicates.py preview)
   unmatched: string[]
   current?: { album: string | null; album_artist: string | null; year: string | null; genre: string | null
               mb_album_id?: string | null; mb_release_group_id?: string | null; mb_album_artist_id?: string | null }

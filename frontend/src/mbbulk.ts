@@ -8,7 +8,7 @@
 import { api, CoverAlbum, MbMatch, MbReleaseTrack } from './api'
 import { caa, hasArt, openChangeCover, CoverSrc } from './covers'
 import { toast } from './toast'
-import { idChanges, idAdds, releaseWarning, changesTip, MB_ID_LABEL } from './mbids'
+import { idChanges, idAdds, releaseWarning, changesTip, dupTip, MB_ID_LABEL } from './mbids'
 import { esc } from './util'
 import { errText, shortPath } from './staged'
 import { openMbAlbum, KEEP } from './mbalbum'
@@ -194,6 +194,16 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         return `<button type="button" class="mbb-line${changed.length ? ' mbid-line' : ''}${off ? ' mbb-line-off' : ''}" data-chip="mb" title="${esc(`${tip}\n\n${why}`)}" ${fieldOn('mb') && !busy ? '' : 'disabled'}>
           <span class="mbb-l">MusicBrainz IDs</span><span class="mbb-now">${now}</span><span class="mbb-arrow">→</span><span class="mbb-next">${changed.length ? 'replaced' : 'added'}</span></button>`
       }
+      // Duplicates once matched: a note (not a field), the hover says of what.
+      const dupLine = () => {
+        const ds = paired.filter(it => it.dup)
+        if (!ds.length) return ''
+        const fresh = ds.filter(it => it.dup!.new).length
+        const tip = ds.slice(0, 6).map(it => `${it.title || it.filename}\n${dupTip(it.dup!)}`).join('\n\n') + (ds.length > 6 ? `\n\n+${ds.length - 6} more` : '')
+        return `<div class="mbb-line mbb-line-static" title="${esc(tip)}"><span class="mbb-l">Duplicates</span>
+          <span class="mbb-now"><span class="dupl-chip${fresh ? ' dupl-new' : ''}">⧉ ${ds.length} of ${paired.length} tracks</span></span><span class="mbb-arrow"></span>
+          <span class="mbb-next">${fresh ? `${fresh} new once matched` : 'already duplicates'}</span></div>`
+      }
       const num = (x: string | number | null | undefined) => x == null ? '' : String(x).split('/')[0].replace(/^0+(?=\d)/, '')
       const titleLine = trackLine('title', 'Titles', it => it.title ?? '', t => t.title ?? '')
       const artistLine = trackLine('artist', 'Track artists', it => it.artist ?? '', t => t.artist ?? '')
@@ -210,6 +220,7 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
         genreLine,
         line('composer', 'Composer', curComp || null, comp),
         mbLine(),
+        dupLine(),
       ].join('')
       same = sameAs.length ? `<div class="mbb-same">Already the same: ${sameAs.join(', ')}</div>` : ''
       const newCover = r.cover

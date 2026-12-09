@@ -373,3 +373,62 @@ def info(track_ids) -> dict[int, dict]:
         g = _groups[i]
         out[tid] = {**_best.get(tid, {}), "keeper": g[0] == tid, "others": [x for x in g if x != tid]}
     return out
+
+
+def _short(path: str) -> str:
+    from core.config import settings
+    root = os.path.normpath(str(settings.music_dir))
+    return os.path.relpath(path, root) if path.startswith(root + "/") else path
+
+
+def preview(conn, selection: list[dict], proposed: dict[int, dict]) -> dict[int, dict]:
+    """
+    Which of the selection's tracks would be duplicates once `proposed`
+    (track id -> {title, artist, album, mb_track_id}) is written, by tags and
+    MusicBrainz recording (fingerprints don't change with tags, so they're
+    left out). `selection` is the tracks as staged. Per track that would be:
+    {"pct", "new": not one before, "with": [{id, path, title, album, pct, new,
+    in_selection}], best first}.
+    """
+    floor = minimum()
+    sel = {t["id"]: dict(t) for t in selection}
+    after = {i: {**t, **{k: v for k, v in proposed.get(i, {}).items() if v}} for i, t in sel.items()}
+    want_tags = {(norm_title(t["title"]), norm_artist(t["artist"])) for d in (sel, after) for t in d.values()}
+    want_mb = {(t.get("mb_track_id") or "").strip().lower() for d in (sel, after) for t in d.values()} - {""}
+    others = [dict(r) for r in conn.execute(
+        "SELECT id, title, artist, album, directory, filename, mb_track_id, duration FROM tracks")
+        if r["id"] not in sel and ((norm_title(r["title"]), norm_artist(r["artist"])) in want_tags
+                                   or (r["mb_track_id"] or "").strip().lower() in want_mb)]
+
+    def pairs(mine: dict[int, dict]) -> dict[tuple[int, int], int]:
+        ev: Evidence = {}
+        rows = others + list(mine.values())
+        _by_tags(rows, ev)
+        _by_recording(rows, ev)
+        return {k: likelihood(v) for k, v in ev.items() if (k[0] in sel or k[1] in sel)}
+
+    before, now = pairs(sel), pairs(after)
+    both = _both_index(keep_both())
+    info_of = {r["id"]: r for r in others} | after
+    out: dict[int, dict] = {}
+    for (a, b), pct in now.items():
+        if pct < floor:
+            continue
+        da, db_ = info_of[a].get("directory"), info_of[b].get("directory")
+        if da and db_ and da != db_ and both.get(os.path.normpath(da), set()) & both.get(os.path.normpath(db_), set()):
+            continue
+        new = before.get((a, b), 0) < floor
+        for x, y in ((a, b), (b, a)):
+            if x not in sel:
+                continue
+            o = info_of[y]
+            e = out.setdefault(x, {"pct": 0, "new": False, "with": []})
+            e["with"].append({"id": y, "path": _short(os.path.join(o.get("directory") or "", o.get("filename") or "")),
+                              "title": o.get("title"), "album": o.get("album"), "pct": pct, "new": new,
+                              "in_selection": y in sel})
+            e["pct"] = max(e["pct"], pct)
+            e["new"] = e["new"] or new
+    for e in out.values():
+        e["with"].sort(key=lambda w: -w["pct"])
+        del e["with"][8:]
+    return out
