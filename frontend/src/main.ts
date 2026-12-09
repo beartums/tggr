@@ -24,6 +24,7 @@ import { openEmptyFolders } from './emptyfolders'
 import { openTrashReview } from './trashreview'
 import { openConvertAudio } from './convertaudio'
 import { openMergeAlbums } from './mergealbums'
+import { openFillAlbum } from './fillalbum'
 import { openCovers, openChangeCover, openBulkCovers } from './covers'
 import { openMbAlbum } from './mbalbum'
 import { openMbAlbums } from './mbbulk'
@@ -3315,6 +3316,10 @@ document.getElementById('covers-btn')!.addEventListener('click', () => {
 document.getElementById('merge-albums-btn')!.addEventListener('click', () => {
   const ids = [...state.selectedIds]
   if (ids.length) openMergeAlbums(ids, refreshAfterEdit)
+})
+document.getElementById('fill-album-btn')!.addEventListener('click', () => {
+  const ids = [...state.selectedIds]
+  if (ids.length) openFillAlbum(ids, refreshAfterEdit)
 })
 document.getElementById('parse-names-btn')!.addEventListener('click', () => {
   const ids = [...state.selectedIds]

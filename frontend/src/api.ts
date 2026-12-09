@@ -126,6 +126,13 @@ export interface ExtrasFolder {
 export interface WriteError { id?: number; dir?: string; name?: string; error: string }
 
 /** What an editing call did: held for review, or written straight away. */
+/** One album-level tag in one folder that Fill album tags would copy into empty tracks. */
+export interface FillRow {
+  key: string; directory: string; field: string; value: string
+  values: { value: string; count: number }[]
+  fill: number; of: number; on: boolean
+}
+
 export interface EditResult {
   staged: boolean
   applied?: number
@@ -706,6 +713,8 @@ export const api = {
       request<EditResult & { groups: MergeGroup[]; target: string; tracks: number; moves: number;
                              clashes: { id: number; filename: string; error: string }[] }>(
         'POST', '/api/tags/merge-albums', body),
+    fillAlbum: (body: { track_ids: number[]; choices: Record<string, string>; skip: string[]; preview: boolean }) =>
+      request<EditResult & { rows: FillRow[]; tracks: number }>('POST', '/api/tags/fill-album', body),
     editValues: (trackIds: number[], field: string, add: string[], remove: string[]) =>
       request<EditResult & { changed: number }>('POST', '/api/tags/values', { track_ids: trackIds, field, add, remove }),
     replaygain: (trackIds: number[]) =>

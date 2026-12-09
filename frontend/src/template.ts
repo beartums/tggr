@@ -492,6 +492,7 @@ export const APP_HTML = `
                 <button id="normalize-case-btn" class="ib-mi" type="button" role="menuitem">Normalize case</button>
                 <button id="autonumber-btn" class="ib-mi" type="button" role="menuitem" title="Number selected tracks 1…N in filename order">Auto-number</button>
                 <button id="find-replace-btn" class="ib-mi" type="button" role="menuitem" title="Find and replace in one tag across the selection — plain text or regex with capture groups, previewed">Find / replace…</button>
+                <button id="fill-album-btn" class="ib-mi" type="button" role="menuitem" title="Copy album, album artist, year, genre, label and MusicBrainz album IDs from the tracks that have them to the tracks in the same folder where they are empty — previewed, then staged">Fill album tags…</button>
                 <button id="parse-names-btn" class="ib-mi" type="button" role="menuitem" title="Read tags from the file and folder names with a pattern like %artist%/%album%/%track% - %title% — previewed, then staged">Tags from names…</button>
                 <hr>
                 <button id="lyrics-btn" class="ib-mi" type="button" role="menuitem" title="Fetch lyrics (synced when available) from LRCLIB — reviewed, then staged">Lyrics…</button>
