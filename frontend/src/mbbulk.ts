@@ -8,7 +8,7 @@
 import { api, CoverAlbum, MbMatch, MbReleaseTrack } from './api'
 import { caa, hasArt, openChangeCover, CoverSrc } from './covers'
 import { toast } from './toast'
-import { idChanges, releaseWarning, changesTip } from './mbids'
+import { idChanges, idAdds, releaseWarning, changesTip, MB_ID_LABEL } from './mbids'
 import { esc } from './util'
 import { errText, shortPath } from './staged'
 import { openMbAlbum, KEEP } from './mbalbum'
@@ -174,13 +174,25 @@ export function openMbAlbums(albums: CoverAlbum[], onDone: () => Promise<void>) 
       }
       // MusicBrainz IDs: a warning when they replace IDs the tracks already have.
       const mbLine = () => {
-        const changed = paired.map(it => ({ it, cs: idChanges(m, it, m.release_tracks.find(t => t.key === it.key)) })).filter(x => x.cs.length)
-        if (!changed.length) return line('mb', 'MusicBrainz IDs', null, 'added where missing')
+        const per = paired.map(it => {
+          const t = m.release_tracks.find(x => x.key === it.key)
+          return { it, cs: idChanges(m, it, t), adds: idAdds(m, it, t) }
+        })
+        const changed = per.filter(x => x.cs.length), added = per.filter(x => x.adds.length)
+        if (!changed.length && !added.length) { if (paired.length) sameAs.push('MusicBrainz IDs'); return '' }
         const off = !fieldOn('mb') || r.off.has('mb')
-        const tip = changed.slice(0, 6).map(x => `${x.it.title || x.it.filename}\n${changesTip(x.cs)}`).join('\n\n') + (changed.length > 6 ? `\n\n+${changed.length - 6} more` : '')
+        const name = (it: typeof paired[number]) => it.title || it.filename
+        const list = <T,>(xs: T[], fmt: (x: T) => string) => xs.slice(0, 6).map(fmt).join('\n\n') + (xs.length > 6 ? `\n\n+${xs.length - 6} more` : '')
+        const tip = [
+          changed.length ? `Replaced:\n${list(changed, x => `${name(x.it)}\n${changesTip(x.cs)}`)}` : '',
+          added.length ? `Added:\n${list(added, x => `${name(x.it)}: ${x.adds.map(f => MB_ID_LABEL[f]).join(', ')}`)}` : '',
+        ].filter(Boolean).join('\n\n')
         const why = !fieldOn('mb') ? 'Off for every album (Write, above)' : `Click to ${off ? 'write them' : 'leave them out'} for this album`
-        return `<button type="button" class="mbb-line mbid-line${off ? ' mbb-line-off' : ''}" data-chip="mb" title="${esc(`${tip}\n\n${why}`)}" ${fieldOn('mb') && !busy ? '' : 'disabled'}>
-          <span class="mbb-l">MusicBrainz IDs</span><span class="mbb-now">⚠ ${changed.length} of ${paired.length} tracks have others</span><span class="mbb-arrow">→</span><span class="mbb-next">replaced</span></button>`
+        const now = changed.length
+          ? `⚠ ${changed.length} of ${paired.length} tracks have others${added.length ? ` · missing on ${added.length} of ${paired.length}` : ''}`
+          : `missing on ${added.length} of ${paired.length} tracks`
+        return `<button type="button" class="mbb-line${changed.length ? ' mbid-line' : ''}${off ? ' mbb-line-off' : ''}" data-chip="mb" title="${esc(`${tip}\n\n${why}`)}" ${fieldOn('mb') && !busy ? '' : 'disabled'}>
+          <span class="mbb-l">MusicBrainz IDs</span><span class="mbb-now">${now}</span><span class="mbb-arrow">→</span><span class="mbb-next">${changed.length ? 'replaced' : 'added'}</span></button>`
       }
       const num = (x: string | number | null | undefined) => x == null ? '' : String(x).split('/')[0].replace(/^0+(?=\d)/, '')
       const titleLine = trackLine('title', 'Titles', it => it.title ?? '', t => t.title ?? '')

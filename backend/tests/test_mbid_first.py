@@ -93,3 +93,28 @@ def test_pick_release_prefers_the_tagged_release():
     assert mbp.pick_release(rels, "Album", prefer_id="a")["id"] == "a"
     assert mbp.pick_release(rels, "Album", prefer_id="zz")["id"] == "b"
     assert dataclasses.is_dataclass(TrackMetadata)
+
+
+def test_search_by_release_link_comes_first(client, lib, monkeypatch):
+    monkeypatch.setattr(mbp, "get_release", lambda _id: {**RELEASE, "rg_id": RG} if _id == REL_ID else None)
+    monkeypatch.setattr(mbp, "search_releases", lambda album, artist, limit=15, offset=0: [
+        {"mb_album_id": "x-other", "album": album, "artist": artist, "tracks": 3, "score": 1.0, "rg_id": "else"}])
+    monkeypatch.setattr(mbp, "releases_in_group", lambda rg, limit=50: [
+        {"mb_album_id": REL_ID, "album": "Abbey Road", "tracks": 3, "rg_id": RG},
+        {"mb_album_id": "ed-2", "album": "Abbey Road", "tracks": 3, "rg_id": RG}])
+    a = _insert(lib / "Shared" / "x" / "1.mp3", album="Abbey Road", artist="The Beatles")
+    r = client.post("/api/lookup/album/search", json={
+        "track_ids": [a], "source": "tags", "mbid": f"https://musicbrainz.org/release/{REL_ID.upper()}"}).json()
+    assert [c["mb_album_id"] for c in r["candidates"]] == [REL_ID, "ed-2", "x-other"]
+    assert r["candidates"][0]["by_mbid"] and r["candidates"][1]["same_group"]
+
+
+def test_search_by_release_group_id_and_bad_ids(client, lib, monkeypatch):
+    monkeypatch.setattr(mbp, "get_release", lambda _id: None)
+    monkeypatch.setattr(mbp, "releases_in_group", lambda rg, limit=50: [
+        {"mb_album_id": "ed-1", "album": "Abbey Road", "tracks": 3, "rg_id": RG}] if rg == RG else [])
+    a = _insert(lib / "Shared" / "x" / "1.mp3")
+    r = client.post("/api/lookup/album/search", json={"track_ids": [a], "mbid": RG}).json()
+    assert [c["mb_album_id"] for c in r["candidates"]] == ["ed-1"] and r["candidates"][0]["by_mbid"]
+    assert client.post("/api/lookup/album/search", json={"track_ids": [a], "mbid": "nope"}).status_code == 400
+    assert client.post("/api/lookup/album/search", json={"track_ids": [a], "mbid": f"release/{RG}"}).status_code == 404

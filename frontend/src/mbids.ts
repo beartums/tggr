@@ -11,19 +11,28 @@ export const MB_ID_LABEL: Record<MbIdField, string> = {
 
 export interface IdChange { field: MbIdField; from: string; to: string }
 
-/** What release track `t` of match `m` would replace in track `it`'s IDs (set ones that differ). */
-export function idChanges(m: MbMatch, it: MbMatch['items'][number], t: MbReleaseTrack | null | undefined): IdChange[] {
+function nextIds(m: MbMatch, t: MbReleaseTrack | null | undefined): [MbIdField, string | null | undefined][] {
   const rel = m.release
   const next: Partial<Record<MbIdField, string | null | undefined>> = {
     mb_album_id: rel.mb_album_id, mb_release_group_id: rel.rg_id, mb_album_artist_id: rel.mb_album_artist_id,
     ...(t ? { mb_track_id: t.mb_track_id, mb_release_track_id: t.mb_release_track_id, mb_artist_id: t.mb_artist_id } : {}),
   }
+  return Object.entries(next) as [MbIdField, string | null | undefined][]
+}
+
+/** What release track `t` of match `m` would replace in track `it`'s IDs (set ones that differ). */
+export function idChanges(m: MbMatch, it: MbMatch['items'][number], t: MbReleaseTrack | null | undefined): IdChange[] {
   const out: IdChange[] = []
-  for (const [f, to] of Object.entries(next) as [MbIdField, string | null | undefined][]) {
+  for (const [f, to] of nextIds(m, t)) {
     const from = it.mb?.[f]
     if (from && to && from !== to) out.push({ field: f, from, to })
   }
   return out
+}
+
+/** The IDs track `it` has none of that the match would fill in. */
+export function idAdds(m: MbMatch, it: MbMatch['items'][number], t: MbReleaseTrack | null | undefined): MbIdField[] {
+  return nextIds(m, t).filter(([f, to]) => to && !it.mb?.[f]).map(([f]) => f)
 }
 
 /** The release-level warning: the tracks are tagged with another release (or another album entirely). */

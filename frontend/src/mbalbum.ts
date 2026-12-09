@@ -44,6 +44,8 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
           <label class="field-label">Track<span class="mb-q-row"><input id="mb-track" type="text" autocomplete="off" list="mb-track-list" />
             <button type="button" class="btn btn-ghost btn-sm mb-q" data-by="track" title="Releases that contain this track (by this artist)">🔍</button></span>
             <datalist id="mb-track-list"></datalist></label>
+          <label class="field-label mb-id-field">MusicBrainz ID<span class="mb-q-row"><input id="mb-id" type="text" autocomplete="off" placeholder="release or release group, ID or link" />
+            <button type="button" class="btn btn-ghost btn-sm mb-q" data-by="album" title="That release first (and the other editions of its album), ahead of anything found by name">🔍</button></span></label>
           <button type="submit" hidden></button>
         </form>
         <div id="mb-context" class="ma-dim mb-context"></div>
@@ -80,7 +82,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
 
   const $ = <T extends HTMLElement>(sel: string) => overlay.querySelector<T>(sel)!
   const albumEl = $<HTMLInputElement>('#mb-album'), artistEl = $<HTMLInputElement>('#mb-artist')
-  const trackEl = $<HTMLInputElement>('#mb-track'), contextEl = $('#mb-context')
+  const trackEl = $<HTMLInputElement>('#mb-track'), contextEl = $('#mb-context'), idEl = $<HTMLInputElement>('#mb-id')
   const sourceEl = $<HTMLSelectElement>('#mb-source')
   const candEl = $('#mb-candidates'), matchEl = $('#mb-match'), rowsEl = $('#mb-rows')
   const errEl = $('#mb-error'), sumEl = $('#mb-summary'), goBtn = $<HTMLButtonElement>('#mb-apply')
@@ -147,12 +149,14 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
     try {
       const r = await api.lookup.albumSearch(ids, first ? undefined : albumEl.value, first ? undefined : artistEl.value,
                                               by, by === 'track' ? trackEl.value : undefined,
-                                              sourceEl.value as 'auto' | 'names' | 'tags', opts.release)
+                                              sourceEl.value as 'auto' | 'names' | 'tags', opts.release, 0,
+                                              by === 'album' ? idEl.value.trim() || undefined : undefined)
       if (t !== searchToken) return
       albumEl.value = r.album ?? ''; artistEl.value = r.artist ?? ''; localCount = r.local_tracks
       contextEl.textContent = r.by === 'artist' ? `Releases by ${r.artist} — ranked by how well they fit your ${localCount} tracks`
         : r.by === 'track' ? `Releases containing “${r.track}”${r.artist ? ` by ${r.artist}` : ''} — ranked by fit`
-        : `Releases named “${r.album}”${r.artist ? ` by ${r.artist}` : ''} — ranked by fit`
+        : (by === 'album' && idEl.value.trim() ? 'The MusicBrainz ID first, then ' : '')
+          + (r.album ? `${by === 'album' && idEl.value.trim() ? 'releases' : 'Releases'} named “${r.album}”${r.artist ? ` by ${r.artist}` : ''} — ranked by fit` : 'its editions')
       cands = r.candidates
       step = budget = r.score_first ?? 12
       fetchN = r.fetch ?? 0; offset = r.offset ?? 0; more = !!r.more
@@ -250,7 +254,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
           title="${off.has(c.mb_album_id) ? 'Left out: not scored. Click to bring it back.' : 'Not this one: leave it out (not scored; the next release is scored instead)'}">⊘</button>
         <button type="button" class="mb-cand${c.mb_album_id === openId ? ' mb-picked' : ''}" data-id="${esc(c.mb_album_id)}">
           <span class="mb-cand-title">${c.mb_album_id === openId ? '▾' : '▸'} ${esc(c.album)} <span class="ma-dim">· ${esc(c.artist ?? '')}</span>
-            ${c.tagged ? '<span class="mb-badge">tagged</span>' : ''}${c.added ? '<span class="mb-badge">just added</span>' : ''}${c.by_disc_id ? '<span class="mb-badge" title="MusicBrainz has this disc ID on the release: an exact match">disc ID</span>' : ''}${c.same_group && !c.tagged ? '<span class="mb-badge" title="Another edition of the release group your tracks are tagged with">same album</span>' : ''}</span>
+            ${c.by_mbid ? '<span class="mb-badge" title="The MusicBrainz ID you entered">by ID</span>' : ''}${c.tagged ? '<span class="mb-badge">tagged</span>' : ''}${c.added ? '<span class="mb-badge">just added</span>' : ''}${c.by_disc_id ? '<span class="mb-badge" title="MusicBrainz has this disc ID on the release: an exact match">disc ID</span>' : ''}${c.same_group && !c.tagged && !c.by_mbid ? '<span class="mb-badge" title="Another edition of the same album (MusicBrainz release group)">same album</span>' : ''}</span>
           <span class="ma-dim">${[c.date, c.country, (c.formats ?? []).join(', '), c.type, c.discs && c.discs > 1 ? `${c.discs} discs` : '']
             .filter(Boolean).map(x => esc(String(x))).join(' · ')}</span>
           <span class="mb-cand-tracks">${badge(c)}<span class="${c.tracks === localCount ? 'mb-fit' : ''}">${c.tracks ?? '?'} tracks</span></span>
