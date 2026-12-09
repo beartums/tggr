@@ -111,6 +111,7 @@ def test_search_by_release_link_comes_first(client, lib, monkeypatch):
 
 def test_search_by_release_group_id_and_bad_ids(client, lib, monkeypatch):
     monkeypatch.setattr(mbp, "get_release", lambda _id: None)
+    monkeypatch.setattr(mbp, "search_releases", lambda *a, **k: [])
     monkeypatch.setattr(mbp, "releases_in_group", lambda rg, limit=50: [
         {"mb_album_id": "ed-1", "album": "Abbey Road", "tracks": 3, "rg_id": RG}] if rg == RG else [])
     a = _insert(lib / "Shared" / "x" / "1.mp3")
