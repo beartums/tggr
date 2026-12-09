@@ -249,6 +249,40 @@ class AlbumSearch(BaseModel):
     release: Optional[str] = None    # a release to put first (one just added to MusicBrainz)
     limit: Optional[int] = None      # releases to fetch (album search); default: Settings album_search_fetch
     offset: int = 0                  # Find more: the next page, only new releases, nothing pinned
+    mbid: Optional[str] = None       # a MusicBrainz release / release group ID or link: it comes before everything
+
+
+_MBID_RE = re.compile(r"(?:(release|release-group)/)?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+
+
+def _parse_mbid(text: str) -> tuple[str | None, str]:
+    """'release' / 'release-group' (None: a bare ID, either) and the ID, from an ID or a musicbrainz.org link."""
+    m = _MBID_RE.search(text or "")
+    if not m:
+        raise HTTPException(400, "Not a MusicBrainz release ID or link")
+    return m.group(1), m.group(2).lower()
+
+
+async def _by_mbid(text: str, album: str | None, n_tracks: int) -> list[dict]:
+    """The release the ID names, then the other editions of its release group
+    (or, for a release group ID, its editions, likeliest first)."""
+    kind, mbid = _parse_mbid(text)
+    rel = await asyncio.to_thread(mbp.get_release, mbid) if kind != "release-group" else None
+    if kind == "release" and not rel:
+        raise HTTPException(404, f"MusicBrainz has no release {mbid}")
+    out: list[dict] = []
+    group = mbid
+    if rel:
+        out.append({"mb_album_id": mbid, "album": rel["album"], "artist": rel["album_artist"],
+                    "date": rel["date"], "country": rel["country"], "formats": [],
+                    "discs": rel["discs"], "tracks": len(rel["tracks"]), "type": None,
+                    "rg_id": rel.get("rg_id"), "score": 1.0, "by_mbid": True})
+        group = rel.get("rg_id")
+    eds = await asyncio.to_thread(mbp.releases_in_group, group) if group else []
+    if not rel and not eds:
+        raise HTTPException(404, f"MusicBrainz has no release or release group {mbid}")
+    eds = [{**c, "same_group": True, **({} if rel else {"by_mbid": True})} for c in eds if c["mb_album_id"] != mbid]
+    return out + albummatch.prefer_close(eds, album or (rel or {}).get("album"), n_tracks)
 
 
 async def _pinned(req: "AlbumSearch", tracks: list[dict]) -> list[dict]:
@@ -398,6 +432,10 @@ async def _album_search(req: AlbumSearch) -> dict:
         return {"album": album, "artist": artist, "by": "artist", "source": req.source, "local_tracks": len(tracks),
                 "candidates": found, "score_first": _score_first()}
     pinned = await _pinned(req, tracks) if not req.offset else []
+    if req.mbid and req.mbid.strip() and not req.offset:
+        first = await _by_mbid(req.mbid, album, len(tracks))
+        ids = {c["mb_album_id"] for c in first}
+        pinned = first + [c for c in pinned if c["mb_album_id"] not in ids]
     if not album and pinned:
         return {"album": album, "artist": artist, "by": "album", "source": req.source,
                 "local_tracks": len(tracks), "candidates": pinned, "score_first": _score_first()}

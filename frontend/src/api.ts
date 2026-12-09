@@ -440,7 +440,7 @@ export interface UnreadableFile { path: string; name: string; directory: string;
 export interface MbCandidate {
   mb_album_id: string; album: string; artist: string | null; date: string | null; country: string | null
   formats: string[]; discs: number | null; tracks: number | null; type: string | null; score: number; tagged?: boolean
-  added?: boolean; by_disc_id?: boolean
+  added?: boolean; by_disc_id?: boolean; by_mbid?: boolean   // named by the MusicBrainz ID typed into the search
   rg_id?: string | null; same_group?: boolean   // an edition of the release group the tracks are tagged with
 }
 
@@ -871,10 +871,10 @@ export const api = {
 
   lookup: {
     albumSearch: (trackIds: number[], album?: string, artist?: string, by: 'album' | 'artist' | 'track' = 'album', track?: string,
-                  source: 'auto' | 'names' | 'tags' = 'auto', release?: string, offset = 0) =>
+                  source: 'auto' | 'names' | 'tags' = 'auto', release?: string, offset = 0, mbid?: string) =>
       request<{ album: string | null; artist: string | null; track?: string; by: string; local_tracks: number; candidates: MbCandidate[];
                 fetch?: number; offset?: number; more?: boolean; score_first?: number }>(
-        'POST', '/api/lookup/album/search', { track_ids: trackIds, album, artist, by, track, source, release, offset }),
+        'POST', '/api/lookup/album/search', { track_ids: trackIds, album, artist, by, track, source, release, offset, mbid }),
     discIds: (trackIds: number[]) =>
       request<EditResult & { results: DiscIdResult[]; tracks?: number }>('POST', '/api/lookup/disc-ids', { track_ids: trackIds }),
     mbSeedArtists: (trackIds: number[]) =>

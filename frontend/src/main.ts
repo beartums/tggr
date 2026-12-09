@@ -2266,11 +2266,13 @@ function showFixConfirmation(proposals: FixProposal[], onConfirm: (p: FixProposa
     const pct = Math.round(p.score * 100)
     const scoreClass = pct >= 90 ? 'score-high' : pct >= 70 ? 'score-mid' : 'score-low'
     const rows = FIX_FIELDS
-      .filter(f => f.ids ? f.ids.some(k => k in p.update) : p.update[f.key] != null)
+      .filter(f => f.ids ? f.ids.some(k => p.update[k] && p.update[k] !== ((p.track as unknown as Record<string, string | null>)[k] ?? '')) : p.update[f.key] != null)
       .map(f => {
         const ids = f.ids ? f.ids.filter(k => k in p.update && !Object.entries(ID_OF).some(([t, id]) => id === k && rowOff(pi, t))) : []
         const had = (k: string) => (p.track as unknown as Record<string, string | null>)[k] ?? ''
-        const replaced = ids.filter(k => had(k))
+        const replaced = ids.filter(k => had(k) && had(k) !== p.update[k])
+        const added = ids.filter(k => !had(k) && p.update[k])
+        const idName = (k: string) => k.replace(/^mb_|_id$/g, '').replace('_', ' ')
         const proposed = f.ids ? ids.map(k => k.replace(/^mb_|_id$/g, '').replace('_', ' ')).join(', ') : p.update[f.key]
         const current  = f.ids ? '' : (p.track[f.key as keyof Track] as string | null) ?? ''
         const idTip = replaced.map(k => `${k.replace(/^mb_|_id$/g, '').replace('_', ' ')}: ${had(k)} → ${p.update[k]}`).join('\n')
@@ -2278,7 +2280,7 @@ function showFixConfirmation(proposals: FixProposal[], onConfirm: (p: FixProposa
         const tip = off.has(f.key) ? 'Left out of every track (switch above)' : isOff ? 'Click to write this' : 'Click to leave this out'
         return `<tr data-row="${f.key}" class="fix-row${isOff ? ' fix-row-off' : ''}${off.has(f.key) ? ' fix-row-locked' : ''}" title="${tip}">
           <td class="fix-col-field">${esc(f.label)}</td>
-          <td class="fix-col-current">${f.ids ? (replaced.length ? `<span class="mbid-chip" title="${esc('Replaces MusicBrainz IDs it already has:\n' + idTip)}">⚠ replaces ${replaced.length}</span>` : '<span class="fix-empty">added</span>') : current ? esc(current) : '<span class="fix-empty">empty</span>'}</td>
+          <td class="fix-col-current">${f.ids ? (replaced.length ? `<span class="mbid-chip" title="${esc('Replaces MusicBrainz IDs it already has:\n' + idTip)}">⚠ replaces ${replaced.length}</span>` : `<span class="fix-empty" title="${esc('Added where it has none:\n' + added.map(idName).join(', '))}">added ${added.length}</span>`) : current ? esc(current) : '<span class="fix-empty">empty</span>'}</td>
           <td class="fix-col-arrow">→</td>
           <td class="fix-col-proposed">${f.key === 'genre'
             ? splitG(proposed).map(g => `<button type="button" class="mbb-chip ${offGenres[pi].has(g) ? 'mbb-off' : 'mbb-new'}" data-genre="${esc(g)}" title="Click to leave this genre out">${esc(g)}</button>`).join(' ')

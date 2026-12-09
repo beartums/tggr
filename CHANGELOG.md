@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Match album by MusicBrainz ID.** A new MusicBrainz ID field in Match album
+  takes a release or release group, as an ID or a musicbrainz.org link. That
+  release (marked **by ID**) and the other editions of its album come before
+  anything found by name or tags.
+- **MusicBrainz IDs that would be added are counted.** Match albums shows
+  "missing on x of y tracks", and the hover lists which IDs each track gets
+  (and which are replaced). The line is left out when no ID would change.
+  Auto-fix's MusicBrainz row does the same.
+
 - **MusicBrainz IDs come first when matching.** Match album pairs a track with
   the release track its MusicBrainz IDs name (release track, else recording)
   before looking at titles, numbers or lengths, and marks those pairs **ID**.
