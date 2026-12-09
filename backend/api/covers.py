@@ -120,21 +120,30 @@ async def set_covers(track_ids: str = Form(...), file: UploadFile | None = File(
     out = {"folders": 0, "tracks": 0, "errors": []}
     with db() as conn:
         rows = _rows(conn, ids)
-        if cfg.cover_target in ("folder", "both"):
-            for d in sorted({r["directory"] for r in rows}):
-                try:
-                    covers.write_folder(conn, d, *pick("folder"), cfg.cover_folder_size)
-                    out["folders"] += 1
-                except Exception as e:  # noqa: BLE001
-                    out["errors"].append({"id": None, "error": f"{d}: {e}"})
-        if cfg.cover_target in ("tracks", "both"):
-            for r in rows:
-                try:
-                    covers.set_track(conn, r, *pick("tracks"), cfg.cover_embed_size)
-                    out["tracks"] += 1
-                except Exception as e:  # noqa: BLE001
-                    out["errors"].append({"id": r["id"], "error": str(e)})
-    return out
+        res = _stage_new(conn, rows, pick, cfg, out, "Cover art")
+    return {**out, **res, "errors": out["errors"] + res.get("errors", [])}
+
+
+def _stage_new(conn, rows, pick, cfg, out: dict, label: str) -> dict:
+    """Stage new art for `rows` where Settings → Cover Art says, as one step."""
+    from core import staging
+    from api.tags import _finish
+    step = staging.Step(conn, f"{label} ({len(rows)} track{'s' if len(rows) != 1 else ''})")
+    if cfg.cover_target in ("folder", "both"):
+        for d in sorted({r["directory"] for r in rows}):
+            try:
+                covers.stage_folder(conn, d, *pick("folder"), cfg.cover_folder_size, step)
+                out["folders"] += 1
+            except Exception as e:  # noqa: BLE001
+                out["errors"].append({"id": None, "error": f"{d}: {e}"})
+    if cfg.cover_target in ("tracks", "both"):
+        for r in rows:
+            try:
+                covers.stage_track(conn, r, *pick("tracks"), cfg.cover_embed_size, step)
+                out["tracks"] += 1
+            except Exception as e:  # noqa: BLE001
+                out["errors"].append({"id": r["id"], "error": str(e)})
+    return _finish(conn, step, [r["id"] for r in rows])
 
 
 def _guess(rows: list[dict]) -> dict:
@@ -153,9 +162,15 @@ def _guess(rows: list[dict]) -> dict:
             "mb_album_id": next(iter(mb)) if len(mb) == 1 and None not in mb and "" not in mb else None}
 
 
+_ACTION_LABEL = {"copy_to_folder": "Covers: copy to folder", "move_to_folder": "Covers: move to folder",
+                 "copy_to_tracks": "Covers: copy to tracks", "move_to_tracks": "Covers: move to tracks",
+                 "delete_folder": "Covers: delete folder image", "delete_tracks": "Covers: delete embedded",
+                 "shrink": "Covers: shrink"}
+
+
 @router.post("/albums")
 def album_covers(req: CoverAction):
-    """Move, copy or delete cover art for the selection's album folders (core/covers.py)."""
+    """Move, copy or delete cover art for the selection's album folders (core/covers.py), staged as one step."""
     if not req.dry_run and req.action not in covers.ACTIONS:
         raise HTTPException(400, f"Unknown action {req.action}")
     from api.config import _load as load_settings
@@ -171,23 +186,49 @@ def album_covers(req: CoverAction):
                                 "embedded": sum(1 for r in rows if r["has_cover"]), "folder": d in folders,
                                 **_guess([dict(r) for r in rows])}
                                for d, rows in sorted(by_dir.items())]}
+        from core import staging
+        from api.tags import _finish
+        step = staging.Step(conn, f"{_ACTION_LABEL[req.action]} ({len(by_dir)} album{'s' if len(by_dir) != 1 else ''})")
         results = []
         for d, rows in by_dir.items():
             try:
-                results.append(covers.act(conn, d, rows, req.action, cfg.cover_folder_size, cfg.cover_embed_size))
+                results.append(covers.act(conn, d, rows, req.action, cfg.cover_folder_size, cfg.cover_embed_size, step))
             except Exception as e:  # noqa: BLE001 -- one album failing doesn't stop the rest
                 results.append({"directory": d, "folder": 0, "tracks": 0, "errors": [], "note": str(e)})
-    return {"albums": results}
+        res = _finish(conn, step, list(req.track_ids))
+    return {"albums": results, **res}
+
+
+@router.get("/stored/{name}")
+def stored_cover(name: str):
+    """An image held by core/coverstore.py (staged, or kept for undo)."""
+    from core import coverstore
+    try:
+        mime, data = coverstore.get("set:" + name)
+    except FileNotFoundError:
+        raise HTTPException(404, "No such stored cover")
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "max-age=86400, immutable"})
+
+
+@router.get("/folder")
+def folder_cover(directory: str):
+    """The folder's cover image as it is on disk now."""
+    with db() as conn:     # only folders the library knows
+        known = conn.execute("SELECT 1 FROM tracks WHERE directory = ? LIMIT 1", (directory,)).fetchone()
+    f = covers.read_folder(directory) if known else None
+    if not f:
+        raise HTTPException(404, "No folder cover")
+    return Response(content=f[2], media_type=f[1], headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/{track_id}")
-def get_cover(track_id: int):
+def get_cover(track_id: int, embedded: bool = False):
     with db() as conn:
         row = conn.execute("SELECT path, directory FROM tracks WHERE id = ?", (track_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Track not found")
     result = read_cover(row["path"])          # embedded, else the album folder's
-    if not result:
+    if not result and not embedded:
         folder = covers.read_folder(row["directory"])
         result = folder[1:] if folder else None
     if not result:
@@ -208,9 +249,11 @@ async def set_cover(track_id: int, file: UploadFile = File(...)):
     if len(data) > _MAX_COVER_BYTES:
         raise HTTPException(413, "Cover image too large (max 20 MB)")
     from api.config import _load as load_settings
-    try:
-        with db() as conn:
-            covers.set_track(conn, row, file.content_type, data, load_settings().cover_embed_size)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {"ok": True}
+    from api.tags import _finish
+    from core import staging
+    with db() as conn:
+        row = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        step = staging.Step(conn, "Cover art (1 track)")
+        covers.stage_track(conn, row, file.content_type, data, load_settings().cover_embed_size, step)
+        res = _finish(conn, step, [track_id])
+    return {"ok": True, **res}

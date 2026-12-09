@@ -1067,15 +1067,26 @@ class Run:
             except Exception as exc:  # noqa: BLE001 -- 404: the release has no art
                 a.setdefault("reasons", []).append(f"no cover art: {exc}")
                 continue
-            got = []
+            # Written now (a workflow writes without Review), but through the
+            # staging writers and logged, so History can undo it.
+            from core import coverstore, staging
+            from core.history import log_change, snapshot
+            got, snaps, changed, fcs = [], [], {}, []
             with db() as conn:
                 if need_folder:
-                    covers.write_folder(conn, d, mime, data, cfg.cover_folder_size)
+                    fcs.append(staging.write_folder_cover(
+                        conn, d, coverstore.put(*covers.fit(mime, data, cfg.cover_folder_size))))
                     got.append("folder")
+                tok = coverstore.put(*covers.fit(mime, data, cfg.cover_embed_size)) if need_embed else None
                 for r in need_embed:
-                    covers.set_track(conn, r, mime, data, cfg.cover_embed_size)
+                    snap = snapshot(r)
+                    snap["cover"] = staging.write_track_cover(conn, r, tok)
+                    snaps.append(snap)
+                    changed[r["id"]] = {"cover": tok}
                 if need_embed:
                     got.append("embedded")
+                log_change(conn, "tag_edit", f"Workflow cover art: {a['album']}", snaps,
+                           changes=changed, folder_covers=fcs)
             a["cover"] = " + ".join(got)
 
     # after: cleanup ---------------------------------------------------------

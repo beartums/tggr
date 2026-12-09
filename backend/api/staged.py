@@ -51,7 +51,7 @@ def list_staged():
             "filename": r["filename"],
             "path": r["path"],
             "new_path": e["new_path"],
-            "changes": [{"field": k, "old": r[k], "new": v} for k, v in e["tags"].items()],
+            "changes": [{"field": k, "old": r[k] if k in r.keys() else None, "new": v} for k, v in e["tags"].items()],
         })
     return {"count": len(tracks) + len(folders), "tracks": tracks, "dirs": folders}
 
@@ -139,6 +139,16 @@ class Part(BaseModel):
 def discard_part(p: Part):
     with db() as conn:
         return {"discarded": int(staging.discard_part(conn, p.track_id, p.field))}
+
+
+class FolderCover(BaseModel):
+    directory: str
+
+
+@router.post("/discard-folder-cover")
+def discard_folder_cover(f: FolderCover):
+    with db() as conn:
+        return {"discarded": staging.discard_fcover(conn, f.directory)}
 
 
 @router.post("/steps/{step_id}/discard")

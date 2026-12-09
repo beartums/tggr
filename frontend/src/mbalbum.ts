@@ -403,8 +403,8 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
       })
       if (!fields.length) {
         const bad = r.errors?.find(e => e.id === null)
-        if (bad || !(r.covers || r.folder_covers)) { toast(`Cover art: ${bad?.error ?? 'nothing written'}`, 'error'); goBtn.disabled = false; return }
-        toast(`Cover art written${coverWhere(r)}`, 'success')
+        if (bad || !(r.covers || r.folder_covers)) { toast(`Cover art: ${bad?.error ?? 'nothing to do'}`, 'error'); goBtn.disabled = false; return }
+        editToast(r, `cover art${coverWhere(r)}`)
       } else editToast(r, `MusicBrainz tags on ${r.changed} track${r.changed !== 1 ? 's' : ''}${coverWhere(r)}`)
       close()
       await onDone()

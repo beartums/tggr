@@ -33,6 +33,13 @@ def _album(lib, name, embedded=False, folder=False):
     return d
 
 
+def _write(client):
+    """Write everything staged, as Review's Write does."""
+    r = client.post("/api/staged/apply", json={}).json()
+    assert not r["errors"], r["errors"]
+    return r
+
+
 def _ids(d):
     with db() as conn:
         return [r[0] for r in conn.execute("SELECT id FROM tracks WHERE directory = ? ORDER BY path", (str(d),))]
@@ -65,21 +72,28 @@ def test_move_copy_delete(client, lib):
 
     plan = client.post("/api/covers/albums", json={"track_ids": _ids(tracks) + _ids(folder), "dry_run": True}).json()
     assert [(a["embedded"], a["folder"], len(a["track_ids"])) for a in plan["albums"]] == [(0, True, 2), (2, False, 2)]
-    r = post(_ids(tracks), "move_to_folder")["albums"][0]
-    assert (r["folder"], r["tracks"]) == (1, 2) and (tracks / "cover.jpg").read_bytes() == JPG
+    res = post(_ids(tracks), "move_to_folder")
+    r = res["albums"][0]
+    assert (r["folder"], r["tracks"]) == (1, 2) and res["staged"]
+    assert not (tracks / "cover.jpg").exists() and all(read_cover(p) for p in tracks.glob("*.mp3"))   # staged only
+    _write(client)
+    assert (tracks / "cover.jpg").read_bytes() == JPG
     assert all(read_cover(p) is None for p in tracks.glob("*.mp3"))
 
     r = post(_ids(folder), "copy_to_tracks")["albums"][0]
+    _write(client)
     assert r["tracks"] == 2 and (folder / "Folder.JPG").exists()
     assert all(read_cover(p) == ("image/jpeg", JPG) for p in folder.glob("*.mp3"))
 
     r = post(_ids(folder), "delete_folder")["albums"][0]
+    _write(client)
     assert r["folder"] == 1 and not (folder / "Folder.JPG").exists()
     assert post(_ids(folder), "delete_folder")["albums"][0]["note"] == "no folder cover"
 
     r = post(_ids(folder), "delete_tracks")["albums"][0]
+    _write(client)
     assert r["tracks"] == 2 and all(read_cover(p) is None for p in folder.glob("*.mp3"))
-    assert len(list(__import__("core.trash", fromlist=["x"]).trash_dir().glob("*cover_*"))) == 2     # the folder file + one track copy
+    assert len(list(__import__("core.trash", fromlist=["x"]).trash_dir().glob("*cover_*"))) == 1     # the folder file; History keeps the tracks' art
 
     issues = client.get("/api/library/issues").json()
     assert issues["covers_none"]["tracks"] == 2 and issues["covers_no_tracks"]["tracks"] == 4
@@ -110,7 +124,8 @@ def test_upload_is_shrunk_and_flagged(client, lib):
     tid = _ids(d)[0]
     b = BytesIO(); Image.new("RGB", (2000, 2000)).save(b, "PNG")
     r = client.post(f"/api/covers/{tid}", files={"file": ("big.png", b.getvalue(), "image/png")})
-    assert r.status_code == 200
+    assert r.status_code == 200 and r.json()["staged"]
+    _write(client)
     mime, data = read_cover(next(iter(sorted(d.glob("*.mp3")))))
     assert mime == "image/jpeg" and Image.open(BytesIO(data)).size == (500, 500)
     assert client.get("/api/library/issues").json()["covers_no_tracks"]["tracks"] == 1
@@ -134,6 +149,7 @@ def test_sizes_tracked_oversized_and_shrink(client, lib):
 
     r = client.post("/api/covers/albums", json={"track_ids": _ids(d), "action": "shrink"}).json()["albums"][0]
     assert (r["folder"], r["tracks"]) == (1, 2)
+    _write(client)
     assert Image.open(d / "cover.jpg").size == (1200, 1200)
     t = client.get("/api/library/tracks", params={"directory": str(d)}).json()["tracks"][0]
     assert (t["cover_width"], t["has_cover"]) == (500, 1)
@@ -152,6 +168,7 @@ def test_set_from_file_url_and_caa(client, lib, monkeypatch):
     scan_library(music_dirs=[str(lib / "Shared")])
     ids = str(_ids(d))
     r = client.post("/api/covers/set", data={"track_ids": ids}, files={"file": ("x.jpg", big, "image/jpeg")}).json()
+    _write(client)
     assert (r["folders"], r["tracks"]) == (1, 0) and Image.open(d / "cover.jpg").size == (1200, 1200)   # default: folder
     assert client.get(f"/api/covers/{_ids(d)[0]}").status_code == 200     # the editor shows the folder's cover
 
@@ -159,6 +176,7 @@ def test_set_from_file_url_and_caa(client, lib, monkeypatch):
     monkeypatch.setattr(lk, "_fetch_caa", lambda _id, size=1200: ("image/jpeg", big))
     r = client.post("/api/covers/set", data={"track_ids": ids, "mb_album_id": "11111111-2222-3333-4444-555555555555"}).json()
     assert (r["folders"], r["tracks"]) == (1, 2)
+    _write(client)
     assert Image.open(BytesIO(read_cover(next(d.glob("*.mp3")))[1])).size == (500, 500)
 
     assert client.post("/api/covers/set", data={"track_ids": ids, "url": "http://127.0.0.1/x.jpg"}).status_code == 400

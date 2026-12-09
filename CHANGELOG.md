@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Cover art is staged, reviewed and undoable**, like tags. Covers…, Change
+  Cover…, Match album(s) and Fill album tags no longer write art straight away:
+  each change waits in **Review** with old → new thumbnails (per track, and per
+  folder for cover.jpg), can be discarded line by line or undone as an action,
+  and is written with Write. Writing keeps the cover it replaces (on the music
+  share, `.tggr-covers`, aged out with History), so **History** can put any
+  track's art back on its own or with the whole change; a replaced folder image
+  goes to the trash and comes back on undo. Workflows still write their cover
+  step without review, but it is now in History and undoable. The editor shows
+  a staged cover as it will be.
 - **Album list columns resize, and the Columns menu follows the view.** Drag a
   header's edge in the album list (double-click resets); widths are kept per
   browser apart from the track list's. In the album view the Columns menu lists
@@ -12,7 +22,9 @@
   album IDs from the tracks that have them to the tracks where they are empty.
   Never overwrites. Where tracks disagree, the most common value is used and
   the others can be picked; click a tag's name to leave it out. Staged as one
-  step.
+  step. Also fills **cover art** into tracks with none, from the most common
+  embedded cover (or the folder's image), shrunk to the embed size, in the
+  same step.
 - **Aurral** (Settings → Integrations): tggr asks Aurral for a quick library
   scan after it changes files, batched with the Navidrome and Music Assistant
   rescans. Aurral's folder watch can't see changes made over NFS from another

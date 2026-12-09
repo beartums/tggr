@@ -91,6 +91,10 @@ def _migrate(conn) -> None:
     # The cover image in each album folder (core/covers.py), found at scan time.
     conn.execute("CREATE TABLE IF NOT EXISTS folder_covers (directory TEXT PRIMARY KEY, name TEXT NOT NULL,"
                  " width INTEGER, height INTEGER, bytes INTEGER)")
+    # A folder's cover image held for review (core/staging.py): token = "set:<stored image>"
+    # (core/coverstore.py) or "none" to remove it.
+    conn.execute("CREATE TABLE IF NOT EXISTS staged_folder_covers (directory TEXT PRIMARY KEY,"
+                 " token TEXT NOT NULL, staged_at REAL NOT NULL)")
     # Each album folder's album on Deezer / iTunes (core/sourcelinks.py): linked
     # (confirmed by a barcode / ISRC, or by you) or looked up and not found.
     conn.execute("CREATE TABLE IF NOT EXISTS source_links (directory TEXT NOT NULL, source TEXT NOT NULL,"

@@ -1840,7 +1840,10 @@ function updateCoverPreview() {
   const firstId = [...state.selectedIds][0]
   coverPlaceholder.style.display = 'flex'
   coverImg.style.display = 'none'
-  coverImg.src = coverUrl(firstId)
+  // A staged cover shows as it will be ("none" = the placeholder).
+  const staged = state.tracks.find(t => t.id === firstId)?.staged?.tags?.cover
+  if (staged === 'none') return
+  coverImg.src = staged ? api.covers.stored(staged) : coverUrl(firstId)
   coverImg.onload  = () => { coverImg.style.display = 'block'; coverPlaceholder.style.display = 'none' }
   coverImg.onerror = () => { coverImg.style.display = 'none';  coverPlaceholder.style.display = 'flex' }
 }
@@ -2905,16 +2908,15 @@ async function saveTags(e: Event) {
     if (state.pendingCoverAlbumId) {
       const albumId = state.pendingCoverAlbumId
       try {
-        await Promise.all(ids.map(id => api.lookup.applyCover(id, albumId)))
+        // Where Settings → Cover Art says, staged with the tags' review.
+        const cov = await api.covers.set(ids, { mb_album_id: albumId })
         state.pendingCoverAlbumId = null
         state.pendingLookupResult = null
         state.coverBust++
-        updateCoverPreview()
-        if (state.viewMode === 'albums') renderAlbumView()
-        // Cover art is written straight away; it isn't staged.
-        editToast(res, `${what} (cover art written)`)
-      } catch {
-        toast('Cover art write failed', 'error')
+        if (cov.errors.length) toast(`Cover art: ${cov.errors[0].error}`, 'error')
+        editToast(res ?? cov, `${what} and cover art`)
+      } catch (e) {
+        toast(`Cover art failed: ${errText(e)}`, 'error')
       }
     } else {
       state.pendingLookupResult = null
@@ -3311,7 +3313,7 @@ lyricsSearchBtn.addEventListener('click', () => {
 })
 document.getElementById('covers-btn')!.addEventListener('click', () => {
   const ids = [...state.selectedIds]
-  if (ids.length) openCovers(ids, async () => { state.qualityIssues = null; await refreshAfterBulk() })
+  if (ids.length) openCovers(ids, async () => { state.qualityIssues = null; state.coverBust++; await refreshAfterEdit() })
 })
 document.getElementById('merge-albums-btn')!.addEventListener('click', () => {
   const ids = [...state.selectedIds]
@@ -4067,9 +4069,8 @@ document.getElementById('change-cover-btn')!.addEventListener('click', async () 
   const done = async () => {
     state.coverBust++
     state.qualityIssues = null
+    await refreshAfterEdit()          // staged: the Review button and the editor's preview follow
     updateCoverPreview()
-    if (state.viewMode === 'albums') renderAlbumView()
-    await loadTracks()
   }
   // More than one album folder: find a cover for each.
   let plan
