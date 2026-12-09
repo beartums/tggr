@@ -7,7 +7,7 @@ import { esc, fmtDuration } from './util'
 import { editToast, errText } from './staged'
 import { caa, hasArt } from './covers'
 import { state } from './state'
-import { idChanges, releaseWarning, changesTip } from './mbids'
+import { idChanges, releaseWarning, changesTip, dupChip } from './mbids'
 
 const FIELDS: { key: string; label: string; on: boolean }[] = [
   { key: 'title', label: 'Title', on: true }, { key: 'artist', label: 'Artist', on: true },
@@ -350,7 +350,7 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
       return `<tr class="pr-row${it && skip.has(it.id) ? ' pr-excluded' : ''}${dup ? ' mb-dup' : ''}${!it || !t ? ' mb-half' : ''}">
         <td class="pr-check">${it && t ? `<input type="checkbox" data-id="${it.id}" ${skip.has(it.id) ? '' : 'checked'} />` : ''}</td>
         <td class="mb-side">${it ? yours(it) : '<span class="mb-none-side">none of your tracks</span>'}</td>
-        <td class="mb-link">${it && t ? badgeFor(it, t.key, dup) + idWarn(it, t) : '<span class="mb-score mb-none">—</span>'}</td>
+        <td class="mb-link">${it && t ? badgeFor(it, t.key, dup) + idWarn(it, t) + (t.key === it.key && !skip.has(it.id) ? dupChip(it.dup) : '') : '<span class="mb-score mb-none">—</span>'}</td>
         <td class="mb-side">${t ? theirs(t) : '<span class="mb-none-side">no match on this release</span>'}
           ${t && dur !== null && dur > 10 ? `<div class="pr-msg">length differs by ${Math.round(dur)}s</div>` : ''}
           <div class="mb-pick-row">${it ? pickRelease(it, k) : t ? pickYours(t) : ''}</div></td></tr>`
@@ -372,8 +372,10 @@ export function openMbAlbum(ids: number[], onDone: () => Promise<void>, opts: { 
       const k = chosen.get(it.id)
       return k && !skip.has(it.id) && idChanges(m, it, byKey.get(k)).length
     }).length : 0
+    const dupN = m.items.filter(it => it.dup?.new && chosen.get(it.id) === it.key && !skip.has(it.id)).length
     sumEl.innerHTML = dups ? '<span class="pr-bad">Two tracks point at the same release track</span>'
       : `${n} of ${m.items.length} tracks${replacing ? ` · <span class="mbid-sum" title="Their MusicBrainz IDs change: hover ⚠ IDs on a row for which">⚠ ${replacing} replace MusicBrainz IDs</span>` : ''}`
+        + (dupN ? ` · <span class="dupl-sum" title="Once matched, these have a copy elsewhere: hover ⧉ on a row for where">⧉ ${dupN} become duplicates</span>` : '')
     const anyField = [...overlay.querySelectorAll<HTMLInputElement>('#mb-fields input[data-field]')].some(cb => cb.checked)
     const cover = coverOn()
     goBtn.disabled = !n || dups || (!anyField && !cover)

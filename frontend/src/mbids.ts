@@ -1,7 +1,7 @@
 // MusicBrainz IDs a match would REPLACE (a track already has one and the
 // match gives another): shown as a warning wherever a match is staged, since
 // players and Aurral identify albums and tracks by these IDs.
-import type { MbIdField, MbMatch, MbReleaseTrack } from './api'
+import type { MbDup, MbIdField, MbMatch, MbReleaseTrack } from './api'
 import { esc } from './util'
 
 export const MB_ID_LABEL: Record<MbIdField, string> = {
@@ -48,3 +48,13 @@ export function releaseWarning(m: MbMatch): string {
 
 /** Hover text for a list of changes. */
 export const changesTip = (cs: IdChange[]) => cs.map(c => `${MB_ID_LABEL[c.field]}: ${c.from} → ${c.to}`).join('\n')
+
+/** Hover text for a track that would be a duplicate once matched. */
+export function dupTip(d: MbDup): string {
+  const head = d.new ? 'Matching makes this a duplicate of:' : 'Already a duplicate (and still would be) of:'
+  return head + '\n' + d.with.map(w => `${w.pct}% ${w.in_selection ? '(also in this album) ' : ''}${w.path}${w.new ? '' : ' (already)'}`).join('\n')
+}
+
+/** The ⧉ mark on a track's row. */
+export const dupChip = (d: MbDup | undefined) => d
+  ? `<span class="dupl-chip${d.new ? ' dupl-new' : ''}" title="${esc(dupTip(d))}">⧉ ${d.pct}%</span>` : ''

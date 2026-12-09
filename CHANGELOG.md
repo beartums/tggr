@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Matching warns about duplicates.** Match album marks a track ⧉ when it
+  would be a duplicate once the match is written: orange when matching makes it
+  one, grey when it already is. The hover lists the copies. The footer counts
+  new ones, and Match albums adds a Duplicates line per album. The check uses
+  the same tag and MusicBrainz rules and threshold as Duplicate tracks.
+
 - **Match album by MusicBrainz ID.** A new MusicBrainz ID field in Match album
   takes a release or release group, as an ID or a musicbrainz.org link. That
   release (marked **by ID**) and the other editions of its album come before
