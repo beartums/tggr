@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Album list columns resize, and the Columns menu follows the view.** Drag a
+  header's edge in the album list (double-click resets); widths are kept per
+  browser apart from the track list's. In the album view the Columns menu lists
+  the album columns (Album, Artist, Tracks, Discs, Year, Genre, Format, Folder)
+  instead of the track columns, and it is hidden for album tiles.
 - **Aurral** (Settings → Integrations): tggr asks Aurral for a quick library
   scan after it changes files, batched with the Navidrome and Music Assistant
   rescans. Aurral's folder watch can't see changes made over NFS from another

@@ -3,7 +3,7 @@ import './style.css'
 import { api, DiscIdResult, DiscInfo, Track, Artist, Album, AlbumRow, LookupResult, AppSettings, Naming, RescanResult, TagValue, IssueCount, IssueEntry, IssueKey, setUnauthorizedHandler, onSessionExpired } from './api'
 import { toast } from './toast'
 import { esc, fmtDuration, debounce, fmtBytes } from './util'
-import { state, PAGE_SIZES, savePageSize, TAG_FIELDS, DirNode, State, saveColPrefs, BROWSE_TAGS, loadColWidths, saveColWidths, saveColOrder, TagStep, pathKey } from './state'
+import { state, PAGE_SIZES, savePageSize, TAG_FIELDS, DirNode, State, saveColPrefs, BROWSE_TAGS, loadColWidths, saveColWidths, saveColOrder, TagStep, pathKey, ALBUM_COLS, loadAlbumCols, saveAlbumCols, loadAlbumColWidths, saveAlbumColWidths } from './state'
 import { COL_DEFS, orderedCols, viewCols, sourcePath } from './columns'
 import {
   trackQuality, qualityTitle, QUALITY_ISSUES, setQualityOff, albumQuality,
@@ -847,6 +847,56 @@ albumListEl.addEventListener('dblclick', (e) => {
   try { localStorage.removeItem('tggr.albumCover') } catch { /* storage blocked */ }
 })
 
+// Album list columns: which ones (Columns menu, album view) and their widths,
+// both apart from the track view's. Same behaviour as the track table: the
+// first drag freezes every column at its width, double-click resets.
+let albumCols = loadAlbumCols()
+let albumColWidths = loadAlbumColWidths()
+const albumThs = () => [...albumListEl.querySelectorAll<HTMLTableCellElement>('thead th')]
+function applyAlbumColWidths() {
+  const table = albumListEl.querySelector<HTMLTableElement>('table.album-table')
+  if (!table) return
+  const ths = albumThs()
+  if (!Object.keys(albumColWidths).length) {
+    table.style.tableLayout = ''; table.style.width = ''; table.classList.remove('al-sized')
+    ths.forEach(th => { th.style.width = '' })
+    return
+  }
+  // Quality, check and cover keep their measured size (cover follows its own grip).
+  const ws = ths.map(th => (th.dataset.alCol && albumColWidths[th.dataset.alCol]) || Math.round(th.getBoundingClientRect().width) || 80)
+  ths.forEach((th, i) => { th.style.width = `${ws[i]}px` })
+  table.classList.add('al-sized')
+  table.style.tableLayout = 'fixed'
+  table.style.width = `${ws.reduce((a, b) => a + b, 0)}px`
+}
+albumListEl.addEventListener('mousedown', (e) => {
+  const grip = e.target as HTMLElement
+  if (!grip.classList.contains('col-resizer') || grip.hasAttribute('data-al-cover-resize')) return
+  e.preventDefault(); e.stopPropagation()
+  const th = grip.parentElement as HTMLTableCellElement
+  const key = th.dataset.alCol!
+  if (!Object.keys(albumColWidths).length) {
+    for (const h of albumThs()) if (h.dataset.alCol) albumColWidths[h.dataset.alCol] = Math.round(h.getBoundingClientRect().width)
+    applyAlbumColWidths()
+  }
+  const x0 = e.clientX, w0 = th.getBoundingClientRect().width
+  document.body.classList.add('col-resizing')
+  const move = (ev: MouseEvent) => { albumColWidths[key] = Math.max(40, Math.round(w0 + ev.clientX - x0)); applyAlbumColWidths() }
+  const up = () => {
+    document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up)
+    document.body.classList.remove('col-resizing')
+    saveAlbumColWidths(albumColWidths)
+  }
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
+})
+albumListEl.addEventListener('dblclick', (e) => {
+  const grip = e.target as HTMLElement
+  if (!grip.classList.contains('col-resizer') || grip.hasAttribute('data-al-cover-resize')) return
+  albumColWidths = {}
+  saveAlbumColWidths(albumColWidths)
+  applyAlbumColWidths()
+})
+
 // Album paging (the pager under the list): a different set of albums starts at the first page.
 const albumPage = { offset: 0, total: 0, sig: '' }
 function albumPageFor(sig: string, total: number) {
@@ -924,6 +974,9 @@ function drawAlbumList(fetched: AlbumRow[]) {
   }).map(o => o.r)
   const th = (k: AlbumSortKey, label: string, cls = '', title = '') =>
     `<th data-al-sort="${k}" class="al-sortable ${cls}"${title ? ` title="${esc(title)}"` : ''}>${label}${sk === k ? (dir === 1 ? ' ↑' : ' ↓') : ''}</th>`
+  // A data column: sortable, resizable (grip), keyed for its saved width.
+  const dth = (k: AlbumSortKey, label: string, cls = '', title = '') =>
+    `<th data-al-sort="${k}" data-al-col="${k}" class="al-sortable ${cls}"${title ? ` title="${esc(title)}"` : ''}>${label}${sk === k ? (dir === 1 ? ' ↑' : ' ↓') : ''}<span class="col-resizer" title="Drag to resize · double-click to reset all widths"></span></th>`
   const hover = (r: AlbumRow, f: string) => esc(`Not the same on every track:\n${(r.values[f] ?? []).join('\n')}`)
   const v = (r: AlbumRow, f: keyof AlbumRow) => r.mixed.includes(f as string)
     ? `<span class="al-mixed" title="${hover(r, f as string)}">mixed</span>` : esc(String(r[f] ?? ''))
@@ -955,16 +1008,28 @@ function drawAlbumList(fetched: AlbumRow[]) {
     return `<span class="${all ? 'al-tried-all' : ''}" title="${l.tried} of ${l.failing} tracks failing this check were looked up with nothing found${l.last ? `, last ${esc(day(l.last))}` : ''}${all ? ' — every one tried' : ''}">${all ? '✓ all' : `${l.tried} / ${l.failing}`}${l.last ? ` <span class="al-dim">${esc(day(l.last))}</span>` : ''}</span>`
   }
   const dot = (r: AlbumRow) => { const q = albumQuality(r.quality ?? {}, r.tracks); return `<span class="quality-dot quality-dot-${q.rating}" title="${esc(q.title)}"></span>` }
+  // The data columns in display order. Passing / Not found belong to a Quality
+  // view and show whenever it has them; the rest follow the Columns menu.
+  type ACol = { k: AlbumSortKey; head: string; cell: (r: AlbumRow) => string }
+  const cols: ACol[] = ([
+    { k: 'album',   head: dth('album', 'Album'), cell: r => `<td>${esc(r.album || '(no album)')}${stagedMark(r)}</td>` },
+    { k: 'artist',  head: dth('artist', 'Artist', '', 'Album artist, or the track artists when there is none'), cell: r => `<td>${artist(r)}</td>` },
+    { k: 'tracks',  head: dth('tracks', 'Tracks', 'al-num'), cell: r => `<td class="al-num">${tracks(r)}</td>` },
+    checked ? { k: 'passing', head: dth('passing', 'Passing', 'al-num', 'Tracks in the whole album that pass this check. Click to sort'), cell: r => `<td class="al-num">${passing(r)}</td>` } : null,
+    lookedUp ? { k: 'lookup', head: dth('lookup', 'Not found', '', 'Tracks failing this check that a lookup found nothing for (LRCLIB, or MusicBrainz), and when. Click to sort'), cell: r => `<td>${lookup(r)}</td>` } : null,
+    { k: 'discs',   head: dth('discs', 'Discs', 'al-num'), cell: r => `<td class="al-num">${r.discs > 1 ? r.discs : ''}</td>` },
+    { k: 'year',    head: dth('year', 'Year'), cell: r => `<td>${v(r, 'year')}</td>` },
+    { k: 'genre',   head: dth('genre', 'Genre'), cell: r => `<td>${v(r, 'genre')}</td>` },
+    { k: 'format',  head: dth('format', 'Format'), cell: r => `<td>${v(r, 'format')}${r.bitrate ? ` <span class="al-dim">${Math.round(r.bitrate / 1000)}k</span>` : ''}</td>` },
+    { k: 'folder',  head: dth('folder', 'Folder'), cell: r => `<td class="al-dim">${esc(shortPath(r.directory))}</td>` },
+  ] as (ACol | null)[]).filter((c): c is ACol => !!c && (c.k === 'passing' || c.k === 'lookup' || albumCols.has(c.k)))
   albumListEl.innerHTML = `<table class="track-table album-table"><thead><tr>
-      ${th('quality', '', 'al-q', 'Quality: the worst track decides. Click to sort')}<th class="col-check"><input type="checkbox" id="album-select-all" title="Select every album on this page" /></th><th class="al-cover"><span class="col-resizer" data-al-cover-resize title="Drag to resize the covers · double-click to reset"></span></th>${th('album', 'Album')}${th('artist', 'Artist', '', 'Album artist, or the track artists when there is none')}${th('tracks', 'Tracks', 'al-num')}${checked ? th('passing', 'Passing', 'al-num', 'Tracks in the whole album that pass this check. Click to sort') : ''}${lookedUp ? th('lookup', 'Not found', '', 'Tracks failing this check that a lookup found nothing for (LRCLIB, or MusicBrainz), and when. Click to sort') : ''}${th('discs', 'Discs', 'al-num')}
-      ${th('year', 'Year')}${th('genre', 'Genre')}${th('format', 'Format')}${th('folder', 'Folder')}</tr></thead><tbody>
+      ${th('quality', '', 'al-q', 'Quality: the worst track decides. Click to sort')}<th class="col-check"><input type="checkbox" id="album-select-all" title="Select every album on this page" /></th><th class="al-cover"><span class="col-resizer" data-al-cover-resize title="Drag to resize the covers · double-click to reset"></span></th>${cols.map(c => c.head).join('')}</tr></thead><tbody>
     ${rows.map((r, i) => ({ r, i })).slice(albumPage.offset, albumPage.offset + state.pageSize).map(({ r, i }) => `<tr data-i="${i}" data-album-key="${esc(listKey(r))}" class="${albumPicks.has(listKey(r)) ? 'album-picked' : ''}${r.staged || r.moving ? ' row-staged' : ''}" title="${esc(r.directory)}\nClick to open · the box (or Ctrl/⌘-click) selects, Shift-click a range">
       <td class="al-q">${dot(r)}</td><td class="col-check">${r.ids.length ? `<input type="checkbox" class="album-check" ${albumPicks.has(listKey(r)) ? 'checked' : ''} aria-label="Select this album" />` : '<span class="ro-lock" title="Read-only">🔒</span>'}</td><td class="al-cover"><img loading="lazy" src="${coverUrl(r.cover_track_id)}" alt="" onerror="this.style.visibility='hidden'" /></td>
-      <td>${esc(r.album || '(no album)')}${stagedMark(r)}</td><td>${artist(r)}</td><td class="al-num">${tracks(r)}</td>${checked ? `<td class="al-num">${passing(r)}</td>` : ''}${lookedUp ? `<td>${lookup(r)}</td>` : ''}
-      <td class="al-num">${r.discs > 1 ? r.discs : ''}</td><td>${v(r, 'year')}</td><td>${v(r, 'genre')}</td>
-      <td>${v(r, 'format')}${r.bitrate ? ` <span class="al-dim">${Math.round(r.bitrate / 1000)}k</span>` : ''}</td>
-      <td class="al-dim">${esc(shortPath(r.directory))}</td></tr>`).join('')}
+      ${cols.map(c => c.cell(r)).join('')}</tr>`).join('')}
     </tbody></table>`
+  applyAlbumColWidths()
   albumListEl.querySelector('#album-select-all')!.addEventListener('click', (e) => {
     const page = rows.slice(albumPage.offset, albumPage.offset + state.pageSize)   // this page's albums, like tracks
     const all = page.every(r => !r.ids.length || albumPicks.has(listKey(r)))
@@ -978,6 +1043,7 @@ function drawAlbumList(fetched: AlbumRow[]) {
   })
   markAlbumPicks()
   albumListEl.querySelector('thead')!.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).classList.contains('col-resizer')) return
     const h = (e.target as HTMLElement).closest<HTMLElement>('[data-al-sort]')
     if (!h) return
     const k = h.dataset.alSort as AlbumSortKey
@@ -1035,6 +1101,11 @@ function renderViewMode() {
   albumStyleEl.querySelectorAll<HTMLElement>('[data-style]').forEach(b => b.classList.toggle('active', b.dataset.style === albumStyle))
   viewListBtn.classList.toggle('active',   state.viewMode === 'list')
   viewAlbumsBtn.classList.toggle('active', state.viewMode === 'albums')
+  // Album tiles have no columns; otherwise the menu lists the current view's.
+  const noCols = albums && albumStyle === 'tiles'
+  colPickerBtn.hidden = noCols
+  if (noCols) { state.colPickerOpen = false; colPickerEl.hidden = true }
+  else if (state.colPickerOpen) renderColPicker()
   if (albums) renderAlbumView()
 }
 
@@ -1042,6 +1113,20 @@ function renderViewMode() {
 
 function renderColPicker() {
   colPickerEl.innerHTML = ''
+  if (state.viewMode === 'albums') {
+    for (const col of ALBUM_COLS) {
+      const label = document.createElement('label')
+      label.className = 'col-picker-item'
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.checked = albumCols.has(col.key)
+      cb.dataset.albumCol = col.key
+      label.appendChild(cb)
+      label.append(' ' + col.label)
+      colPickerEl.appendChild(label)
+    }
+    return
+  }
   for (const col of orderedCols()) {
     const label = document.createElement('label')
     label.className = 'col-picker-item'
@@ -4005,6 +4090,13 @@ colPickerBtn.addEventListener('click', (e) => {
 
 colPickerEl.addEventListener('change', (e) => {
   const cb = e.target as HTMLInputElement
+  if (cb.dataset.albumCol) {
+    if (cb.checked) albumCols.add(cb.dataset.albumCol)
+    else            albumCols.delete(cb.dataset.albumCol)
+    saveAlbumCols(albumCols)
+    redrawAlbums()
+    return
+  }
   if (!cb.dataset.col) return
   if (cb.checked) state.visibleCols.add(cb.dataset.col)
   else            state.visibleCols.delete(cb.dataset.col)

@@ -53,6 +53,44 @@ export function saveColPrefs(cols: Set<string>): void {
   localStorage.setItem(COLS_KEY, JSON.stringify([...cols]))
 }
 
+// The album list has its own columns, so its own choices and widths: the
+// track view's keys (title, track #...) mean nothing there.
+export const ALBUM_COLS = [
+  { key: 'album',  label: 'Album' },
+  { key: 'artist', label: 'Artist' },
+  { key: 'tracks', label: 'Tracks' },
+  { key: 'discs',  label: 'Discs' },
+  { key: 'year',   label: 'Year' },
+  { key: 'genre',  label: 'Genre' },
+  { key: 'format', label: 'Format' },
+  { key: 'folder', label: 'Folder' },
+] as const
+const ALBUM_COLS_KEY = 'tggr_album_visible_cols'
+const ALBUM_WIDTHS_KEY = 'tggr_album_col_widths'
+
+export function loadAlbumCols(): Set<string> {
+  try {
+    const saved = localStorage.getItem(ALBUM_COLS_KEY)
+    if (saved) return new Set(JSON.parse(saved))
+  } catch { /* storage blocked */ }
+  return new Set(ALBUM_COLS.map(c => c.key))
+}
+
+export function saveAlbumCols(cols: Set<string>): void {
+  try { localStorage.setItem(ALBUM_COLS_KEY, JSON.stringify([...cols])) } catch { /* storage blocked */ }
+}
+
+export function loadAlbumColWidths(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(ALBUM_WIDTHS_KEY) || '{}') } catch { return {} }
+}
+
+export function saveAlbumColWidths(w: Record<string, number>): void {
+  try {
+    if (Object.keys(w).length) localStorage.setItem(ALBUM_WIDTHS_KEY, JSON.stringify(w))
+    else localStorage.removeItem(ALBUM_WIDTHS_KEY)
+  } catch { /* storage blocked */ }
+}
+
 export type TagField = 'title' | 'artist' | 'album' | 'album_artist' | 'year' | 'track_number' | 'disc_number' | 'genre' | 'comment' | 'composer' | 'bpm' | 'label' | 'lyrics'
 
 // Text/textarea fields driven by the generic form loop. `compilation` is a
