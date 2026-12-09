@@ -2184,3 +2184,7 @@ button.scan-status[hidden] { display: none; }
 .vs-both-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .vs-both-off span { text-decoration: line-through; opacity: .5; }
 .ac-move { font-size: 11px; padding: 1px 6px; }
+
+/* Album list with dragged widths: the column decides, not the 260px cap. */
+.album-table.al-sized td { max-width: none; }
+.album-table th { position: relative; overflow: hidden; text-overflow: ellipsis; }
