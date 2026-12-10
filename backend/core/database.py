@@ -76,6 +76,7 @@ def _migrate(conn) -> None:
         ("rip_quality", "TEXT"),
         ("label", "TEXT"),
         ("first_scanned_at", "REAL"),  # when the scanner first saw it (core/firstseen.py)
+        ("aurral_ids", "TEXT"),        # Aurral's AURRAL_IDS tag (JSON), on files it downloaded
     ):
         if col not in have:
             conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
@@ -88,6 +89,11 @@ def _migrate(conn) -> None:
                       ("kind", "TEXT NOT NULL DEFAULT 'scan'")):
         if jobs and col not in jobs:
             conn.execute(f"ALTER TABLE scan_jobs ADD COLUMN {col} {decl}")
+    # Aurral tracks tggr has unmonitored (core/integrations.py), by the recording
+    # Aurral asked for: done = unmonitored (or already was), missing = Aurral has no
+    # such track. Errors aren't kept, so the next pass tries again.
+    conn.execute("CREATE TABLE IF NOT EXISTS aurral_unmonitored (track_mbid TEXT PRIMARY KEY,"
+                 " album_mbid TEXT, status TEXT NOT NULL, at REAL NOT NULL)")
     # The cover image in each album folder (core/covers.py), found at scan time.
     conn.execute("CREATE TABLE IF NOT EXISTS folder_covers (directory TEXT PRIMARY KEY, name TEXT NOT NULL,"
                  " width INTEGER, height INTEGER, bytes INTEGER)")

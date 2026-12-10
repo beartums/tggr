@@ -114,6 +114,9 @@ class AppSettings(BaseModel):
     ma_providers: list[str] = []       # provider instance ids to sync; [] = all
     aurral_url: str = ""
     aurral_key: str = ""               # Aurral → Settings → General → API key
+    # Unmonitor in Aurral each track it downloaded once a tggr scan finds it
+    # (core/integrations.py), so a move or a new recording ID can't bring a re-download.
+    aurral_unmonitor: bool = False
     # Rescan just what changed (core/integrations.py). tggr folder ->
     # Navidrome "libraryID:folder in it" ("1:" = library 1's root) / MA provider instance id.
     # Empty, or a change outside them: Navidrome scans everything, MA syncs ma_providers.
@@ -341,6 +344,19 @@ def rescan_players():
     from core import integrations
     integrations.cancel_pending()          # this one covers whatever was waiting
     return integrations.rescan_now()
+
+
+@router.post("/aurral/unmonitor")
+def aurral_unmonitor(dry_run: bool = True):
+    """
+    Unmonitor in Aurral the tracks it downloaded that tggr has scanned (dry_run:
+    only list them). Normally automatic after each scan (aurral_unmonitor).
+    """
+    from core import integrations
+    s = _load()
+    if not (s.aurral_url and s.aurral_key):
+        raise HTTPException(400, "Set Aurral's URL and API key first")
+    return integrations.aurral_unmonitor(s.aurral_url, s.aurral_key, dry_run=dry_run)
 
 
 class LibraryToggle(BaseModel):

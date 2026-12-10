@@ -166,6 +166,8 @@ async def run_scan_job(job_id: str, directory: str | None = None) -> None:
         )
         logger.info("scan %s done: %d found, %d upserted in %.1fs",
                     job_id, total, upserted, time.time() - started)
+        from core import integrations
+        integrations.unmonitor_after_scan()     # Aurral's downloads, now tggr's
     except ScanCancelled:
         _update_job(job_id, status="cancelled", phase=None, finished_at=time.time())
         logger.info("scan %s cancelled", job_id)

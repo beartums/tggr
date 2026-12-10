@@ -213,6 +213,13 @@ export interface LidarrNaming {
   multi_disc_track_format: string
 }
 
+/** Aurral tracks tggr unmonitored (or, in a preview, would). */
+export interface AurralUnmonitor {
+  unmonitored: number; already: number; missing: number; failed: number
+  tracks: { album: string; title: string; id: string }[]
+  error: string | null
+}
+
 export interface AppSettings {
   notify_urls?: string               // Apprise URLs (a secret: never sent back)
   public_url?: string
@@ -274,6 +281,7 @@ export interface AppSettings {
   ma_token: string
   aurral_url: string
   aurral_key: string
+  aurral_unmonitor?: boolean
   ma_providers: string[]
   navidrome_folders: Record<string, string>
   ma_folders: Record<string, string>
@@ -823,6 +831,7 @@ export const api = {
       request<{ ok: boolean; message: string }>('POST', `/api/config/test/${source}`, { value, app_id, ...extra }),
     lidarrNaming: () => request<LidarrNaming>('GET', '/api/config/lidarr-naming'),
     rescan: () => request<Record<string, RescanResult>>('POST', '/api/config/rescan'),
+    aurralUnmonitor: (dryRun: boolean) => request<AurralUnmonitor>('POST', `/api/config/aurral/unmonitor?dry_run=${dryRun}`),
     setLibrary: (path: string, active: boolean) =>
       request<{ active: boolean; removed?: number; job_id?: string | null }>('POST', '/api/config/libraries', { path, active }),
     update: (s: Partial<AppSettings>) => request<AppSettings>('PATCH', '/api/config', s),

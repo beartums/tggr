@@ -10,6 +10,9 @@ optional:
 - Aurral: POST /api/library/refresh {"mode": "quick"} after files change (its
   API key, Settings → General). Its folder watch can't see changes tggr makes
   over NFS; a quick scan walks every library root and re-reads changed files.
+  And (aurral_unmonitor) unmonitor the tracks Aurral downloaded once tggr has
+  scanned them: Aurral re-downloads a monitored track whose file it can't see
+  (moved, renamed, its recording ID changed) within a day.
 
 Every write calls changed(); when the rescan fires is a setting (rescan_mode):
 "off"; "delay" = rescan_delay_seconds after the first change, however many
@@ -54,10 +57,11 @@ _dirs: set[str] = set()                             # folders changed since the 
 MAX_TARGETS = 50
 
 
-def _request(url: str, *, headers: dict | None = None, body: dict | None = None, timeout: float = 15) -> tuple[int, object]:
+def _request(url: str, *, headers: dict | None = None, body: dict | None = None, timeout: float = 15,
+             method: str | None = None) -> tuple[int, object]:
     data = json.dumps(body).encode() if body is not None else None
     h = {"User-Agent": _UA, **({"Content-Type": "application/json"} if data else {}), **(headers or {})}
-    req = urllib.request.Request(url, data=data, headers=h, method="POST" if data else "GET")
+    req = urllib.request.Request(url, data=data, headers=h, method=method or ("POST" if data else "GET"))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()
@@ -284,6 +288,116 @@ def rescan_aurral(url: str, key: str) -> str:
     if status != 202:
         raise ValueError(_why("Aurral", status, body))
     return "quick scan queued"
+
+
+# ── Aurral: unmonitor what tggr has scanned ────────────────────────────────
+# Aurral searches again, every day, for each monitored track of an album it was
+# asked for that has no file it can see -- and re-runs the download job whose
+# file went missing. Once a download is in tggr's library tggr owns it, so its
+# Aurral track is unmonitored: moving it, renaming it or changing its recording
+# ID then can't bring a second copy. Files are known by their AURRAL_IDS tag
+# (core/tagger.py): the release group Aurral filed the album under and the
+# recording it asked for. Aurral looks an album up by its release group
+# (GET /api/library/tracks?albumId=), which lists each track's id, recording
+# and monitored state; PUT /api/library/tracks/:id {"monitored": false}.
+
+_unmonitor_lock = threading.Lock()
+
+
+def aurral_wanted() -> dict[str, set[str]]:
+    """{release group: {recordings}} Aurral asked for, from scanned files not yet unmonitored."""
+    from core.database import db
+    out: dict[str, set[str]] = {}
+    with db() as conn:
+        done = {r[0] for r in conn.execute("SELECT track_mbid FROM aurral_unmonitored")}
+        for (raw,) in conn.execute("SELECT DISTINCT aurral_ids FROM tracks WHERE aurral_ids IS NOT NULL"):
+            try:
+                ids = json.loads(raw)
+            except ValueError:
+                continue
+            album, track = ids.get("albumMbid"), ids.get("trackMbid")
+            if album and track and track not in done:
+                out.setdefault(album, set()).add(track)
+    return out
+
+
+def aurral_unmonitor(url: str, key: str, *, dry_run: bool = False) -> dict:
+    """
+    Unmonitor, in Aurral, each track it downloaded that tggr has scanned (once
+    each; dry_run = only say what would change). Returns counts and the tracks
+    unmonitored (or that would be): [{album, title, id}].
+    """
+    with _unmonitor_lock:
+        h = {"x-api-key": key}
+        res = {"unmonitored": 0, "already": 0, "missing": 0, "failed": 0, "tracks": [], "error": None}
+        record: list[tuple] = []
+        for album, recordings in sorted(aurral_wanted().items()):
+            q = urllib.parse.urlencode({"albumId": album})
+            status, body = _request(f"{_base(url)}/api/library/tracks?{q}", headers=h)
+            if status in (0, 401, 403):
+                res["error"] = _why("Aurral", status, body)       # no point asking about the rest
+                break
+            if status != 200 or not isinstance(body, list):
+                res["failed"] += len(recordings)
+                continue
+            listed = {t.get("mbid"): t for t in body if isinstance(t, dict)}
+            for rec in sorted(recordings):
+                t = listed.get(rec)
+                # Not in Aurral's library (an album it no longer has): nothing to unmonitor.
+                if t is None or not str(t.get("id", "")).isdigit():
+                    res["missing"] += 1
+                    record.append((rec, album, "missing"))
+                    continue
+                if not t.get("monitored"):
+                    res["already"] += 1
+                    record.append((rec, album, "done"))
+                    continue
+                item = {"album": album, "title": t.get("title") or t.get("trackName") or rec, "id": t["id"]}
+                if not dry_run:
+                    st, b = _request(f"{_base(url)}/api/library/tracks/{t['id']}", headers=h,
+                                     body={"monitored": False}, method="PUT")
+                    if st != 200:
+                        res["failed"] += 1
+                        logger.warning("Aurral: unmonitoring track %s failed: %s", t["id"], _why("Aurral", st, b))
+                        continue
+                    record.append((rec, album, "done"))
+                res["unmonitored"] += 1
+                res["tracks"].append(item)
+        if record and not dry_run:
+            from core.database import db
+            with db() as conn:
+                conn.executemany("INSERT OR REPLACE INTO aurral_unmonitored (track_mbid, album_mbid, status, at)"
+                                 " VALUES (?, ?, ?, ?)", [(*r, time.time()) for r in record])
+        if not dry_run:
+            last["aurral_unmonitor"] = {"at": time.time(), "ok": res["error"] is None and not res["failed"],
+                                        "message": unmonitor_message(res)}
+        return res
+
+
+def unmonitor_message(res: dict) -> str:
+    if res.get("error"):
+        return res["error"]
+    parts = [f"{res['unmonitored']} track{'s' if res['unmonitored'] != 1 else ''} unmonitored"]
+    if res["failed"]:
+        parts.append(f"{res['failed']} failed")
+    return ", ".join(parts)
+
+
+def unmonitor_after_scan() -> None:
+    """After a scan: unmonitor what it found, in the background, if Settings say so."""
+    from api.config import _load
+    s = _load()
+    if not (s.aurral_unmonitor and s.aurral_url and s.aurral_key):
+        return
+
+    def run():
+        try:
+            if aurral_wanted():
+                aurral_unmonitor(s.aurral_url, s.aurral_key)
+        except Exception as exc:     # never let this break a scan
+            last["aurral_unmonitor"] = {"at": time.time(), "ok": False, "message": str(exc)}
+            logger.warning("Aurral unmonitor failed: %s", exc)
+    threading.Thread(target=run, daemon=True, name="aurral-unmonitor").start()
 
 
 def _why(app: str, status: int, body) -> str:

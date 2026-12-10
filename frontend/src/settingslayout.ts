@@ -22,7 +22,7 @@ const CARDS: Record<string, [string, string]> = {
   'Lidarr':          ['lidarr', 'naming rules'],
   'Navidrome':       ['navidrome', 'rescan after writes'],
   'Music Assistant': ['music_assistant', 'rescan after writes'],
-  'Aurral':          ['aurral', 'rescan after writes'],
+  'Aurral':          ['aurral', 'rescan after writes, unmonitor its downloads'],
   'Player rescans':  ['rescans', 'all players'],
   'AcoustID':        ['acoustid', 'identify by fingerprint'],
   'Discogs':         ['discogs', 'second match source'],

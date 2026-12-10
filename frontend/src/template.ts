@@ -300,7 +300,7 @@ export const APP_HTML = `
       </div>
       <div class="settings-section">
         <div class="settings-section-title">Aurral</div>
-        <p class="settings-hint">Optional. Aurral's folder watch can't see files tggr changes on a network share, so tggr asks it for a quick scan (every library root, only changed files re-read) when the rescan settings below say. API key: Aurral → Settings → General.</p>
+        <p class="settings-hint">Optional. Aurral's folder watch can't see files tggr changes on a network share, so tggr asks it for a quick scan (every library root, only changed files re-read) when the rescan settings below say. And Aurral downloads a monitored track again when it loses sight of its file (moved, renamed, a new recording ID), so tggr can unmonitor each track Aurral downloaded as soon as a scan finds it. API key: Aurral → Settings → General.</p>
         <label class="field-label">URL
           <input id="setting-aurral-url" data-integ-url type="text" spellcheck="false" placeholder="http://aurral:3001" /></label>
         <label class="field-label">API key
@@ -308,6 +308,11 @@ export const APP_HTML = `
         </label>
         <div class="source-test-result" data-test-result="aurral" hidden></div>
         <div class="settings-hint" data-rescan-status="aurral"></div>
+        <div class="tog-row"><button type="button" class="tog" id="setting-aurral-unmonitor" aria-pressed="false">Unmonitor what tggr scans</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="aurral-unmonitor-preview" title="List the Aurral tracks that would be unmonitored now (changes nothing)">Preview</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="aurral-unmonitor-now" title="Unmonitor them in Aurral now (saved settings)">Unmonitor now</button></div>
+        <div class="settings-hint" id="aurral-unmonitor-status"></div>
+        <ul class="settings-hint" id="aurral-unmonitor-list" hidden></ul>
       </div>
       <div class="settings-section">
         <div class="settings-section-title">Player rescans</div>
