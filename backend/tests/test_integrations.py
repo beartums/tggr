@@ -10,7 +10,7 @@ def fake(monkeypatch, routes):
     """routes: (method-ish substring) -> (status, body); records each call."""
     calls = []
 
-    def _request(url, *, headers=None, body=None, timeout=15):
+    def _request(url, *, headers=None, body=None, timeout=15, method=None):
         calls.append({"url": url, "headers": headers or {}, "body": body})
         key = body["command"] if body and "command" in body else urllib.parse.urlparse(url).path
         for k, v in routes.items():

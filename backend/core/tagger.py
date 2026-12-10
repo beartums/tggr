@@ -132,6 +132,26 @@ DISC_FIELDS: list[str] = list(_DISC_TXXX)
 # leaves those alone.
 READ_LATE_FIELDS: list[str] = RG_FIELDS + DISC_FIELDS
 
+# Aurral's own record of what it downloaded (JSON: artistMbid, albumMbid = the
+# release group, trackMbid = the recording it was asked for), written into its
+# downloads as TXXX / Vorbis / MP4 freeform AURRAL_IDS, sometimes "AURRAL_IDS="-
+# prefixed. Read only: core/integrations.py unmonitors that track in Aurral.
+AURRAL_TAG = "AURRAL_IDS"
+
+
+def _aurral_ids(raw) -> str | None:
+    """The JSON text of an AURRAL_IDS value, or None when it isn't one."""
+    import json
+    text = (bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")).strip()
+    if text.startswith(AURRAL_TAG + "="):
+        text = text[len(AURRAL_TAG) + 1:]
+    try:
+        ids = json.loads(text)
+    except ValueError:
+        return None
+    return json.dumps(ids, sort_keys=True) if isinstance(ids, dict) and ids.get("trackMbid") else None
+
+
 # Every field kept in a format's free-form tags.
 _FREE_TXXX = {**_MB_TXXX, **_RG_NAMES, **_DISC_TXXX}
 _FREE_VORBIS = {**_MB_VORBIS, **{k: v.lower() for k, v in _RG_NAMES.items()}, **_DISC_VORBIS}
@@ -276,7 +296,7 @@ def _write_mb_ids(path: str, mb_updates: dict) -> None:
 
 def _read_mb_ids(path: str) -> dict:
     """The MusicBrainz IDs and ReplayGain values from their format-specific tags. Never raises."""
-    out: dict = dict.fromkeys([*MB_FIELDS, *RG_FIELDS, *DISC_FIELDS])
+    out: dict = dict.fromkeys([*MB_FIELDS, *RG_FIELDS, *DISC_FIELDS, "aurral_ids"])
     ext = Path(path).suffix.lower()
     try:
         if ext == ".mp3":
@@ -286,6 +306,9 @@ def _read_mb_ids(path: str) -> dict:
                 frames = tags.getall(f"TXXX:{desc}") or tags.getall(f"TXXX:{desc.lower()}")
                 if frames and frames[0].text:
                     out[field] = str(frames[0].text[0]) or None
+            frames = tags.getall(f"TXXX:{AURRAL_TAG}") or tags.getall(f"TXXX:{AURRAL_TAG.lower()}")
+            if frames and frames[0].text:
+                out["aurral_ids"] = _aurral_ids(frames[0].text[0])
         elif ext in (".flac", ".ogg", ".oga", ".opus"):
             f = mutagen.File(path)
             if f is not None and f.tags is not None:
@@ -293,15 +316,21 @@ def _read_mb_ids(path: str) -> dict:
                     vals = f.tags.get(key)
                     if vals:
                         out[field] = str(vals[0]) or None
+                vals = f.tags.get(AURRAL_TAG.lower())
+                if vals:
+                    out["aurral_ids"] = _aurral_ids(vals[0])
         elif ext in (".m4a", ".aac"):
             from mutagen.mp4 import MP4
             f = MP4(path)
+            t = f.tags or {}
             for field, desc in _FREE_TXXX.items():
-                t = f.tags or {}
                 vals = t.get(f"----:com.apple.iTunes:{desc}") or t.get(f"----:com.apple.iTunes:{desc.lower()}")
                 if vals:
                     v = vals[0]   # MP4FreeForm is bytes
                     out[field] = (bytes(v).decode("utf-8", "replace") if isinstance(v, bytes) else str(v)) or None
+            vals = t.get(f"----:com.apple.iTunes:{AURRAL_TAG}")
+            if vals:
+                out["aurral_ids"] = _aurral_ids(vals[0])
     except Exception:
         pass
     return out

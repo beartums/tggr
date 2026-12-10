@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Aurral stops re-downloading what tggr has.** Aurral downloads a monitored
+  track again when it loses sight of the file (moved, renamed, or tagged with
+  another recording). With **Unmonitor what tggr scans** on (Settings →
+  Integrations → Aurral), tggr unmonitors each track Aurral downloaded as soon as
+  a scan finds it. It recognises these files by Aurral's AURRAL_IDS tag. Each
+  track is unmonitored once; failures are retried after the next scan.
+  **Preview** lists what would change, and **Unmonitor now** runs it. The first
+  scan after updating re-reads every file to pick up the tag.
+
 - **Matching warns about duplicates.** Match album marks a track ⧉ when it
   would be a duplicate once the match is written: orange when matching makes it
   one, grey when it already is. The hover lists the copies. The footer counts

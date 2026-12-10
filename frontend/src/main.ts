@@ -4437,6 +4437,42 @@ function showFollowChanges(on: boolean) {
     : 'Off: lists reload when you act or reload the page; the Review count still updates when you come back to the window. Click to turn on'
 }
 followChangesBtn.addEventListener('click', () => showFollowChanges(followChangesBtn.getAttribute('aria-pressed') !== 'true'))
+// Aurral: unmonitor each track it downloaded once a scan finds it (core/integrations.py).
+const aurralUnmonitorBtn = document.getElementById('setting-aurral-unmonitor') as HTMLButtonElement
+function showAurralUnmonitor(on: boolean) {
+  aurralUnmonitorBtn.setAttribute('aria-pressed', String(on))
+  aurralUnmonitorBtn.title = on
+    ? "On: after each scan, tggr unmonitors in Aurral every track Aurral downloaded that the scan found, so moving it, renaming it or changing its recording ID can't make Aurral download it again. Click to turn off"
+    : 'Off: Aurral keeps monitoring its downloads, and downloads one again if it loses sight of the file. Click to turn on'
+}
+aurralUnmonitorBtn.addEventListener('click', () => showAurralUnmonitor(aurralUnmonitorBtn.getAttribute('aria-pressed') !== 'true'))
+function showAurralUnmonitorLast(x: RescanResult | undefined) {
+  const el = document.getElementById('aurral-unmonitor-status')!
+  el.textContent = x ? `Last unmonitor ${new Date(x.at * 1000).toLocaleString()}: ${x.ok ? '✓' : '⚠'} ${x.message}` : ''
+  el.classList.toggle('status-warn', !!x && !x.ok)
+}
+for (const [id, dryRun] of [['aurral-unmonitor-preview', true], ['aurral-unmonitor-now', false]] as const) {
+  document.getElementById(id)!.addEventListener('click', async (e) => {
+    const b = e.currentTarget as HTMLButtonElement
+    const status = document.getElementById('aurral-unmonitor-status')!
+    const list = document.getElementById('aurral-unmonitor-list')!
+    b.disabled = true
+    try {
+      const r = await api.settings.aurralUnmonitor(dryRun)
+      const n = r.unmonitored
+      status.textContent = r.error ?? [
+        `${n} monitored track${n === 1 ? '' : 's'} ${dryRun ? 'would be unmonitored' : 'unmonitored'}`,
+        r.already ? `${r.already} already unmonitored` : '',
+        r.missing ? `${r.missing} not in Aurral` : '',
+        r.failed ? `${r.failed} failed` : ''].filter(Boolean).join(' · ')
+      status.classList.toggle('status-warn', !!r.error || r.failed > 0)
+      list.innerHTML = r.tracks.slice(0, 200).map(t => `<li>${esc(t.title)} <span class="muted">(Aurral track ${esc(t.id)})</span></li>`).join('')
+        + (r.tracks.length > 200 ? `<li class="muted">…and ${r.tracks.length - 200} more</li>` : '')
+      list.hidden = !r.tracks.length
+    } catch (err) { toast(`Aurral unmonitor failed: ${errText(err)}`, 'error') }
+    finally { b.disabled = false }
+  })
+}
 const coverTargetInput  = document.getElementById('setting-cover-target') as HTMLSelectElement
 const namingPreviewEl    = document.getElementById('naming-preview')!
 const integInputs = {
@@ -4769,6 +4805,8 @@ async function openSettings() {
     renameOnSaveInput.checked = s.rename_on_save
     stageChangesInput.checked = s.stage_changes ?? true
     showFollowChanges(!!s.follow_changes)
+    showAurralUnmonitor(!!s.aurral_unmonitor)
+    showAurralUnmonitorLast(s.rescans?.aurral_unmonitor)
     coverTargetInput.value    = s.cover_target ?? 'folder'
     renderNaming(s.naming_chars ? { smart_colon: s.naming_colon === 'smart', chars: s.naming_chars, other: s.naming_other ?? '' }
       : namingFromLidarr(s.naming_replace_illegal ?? true, s.naming_colon ?? 'smart'))
@@ -5067,6 +5105,7 @@ function collectSettings(): Partial<AppSettings> {
     rename_on_save:    renameOnSaveInput.checked,
     stage_changes:     stageChangesInput.checked,
     follow_changes:    followChangesBtn.getAttribute('aria-pressed') === 'true',
+    aurral_unmonitor:  aurralUnmonitorBtn.getAttribute('aria-pressed') === 'true',
     cover_target:      coverTargetInput.value as AppSettings['cover_target'],
     ...(() => { const n = namingChoice(); return { naming_colon: n.smart_colon ? 'smart' : 'chars', naming_chars: n.chars, naming_other: n.other } as Partial<AppSettings> })(),
     ...Object.fromEntries(Object.entries(integInputs).map(([k, el]) => [k, el.value.trim()])),
