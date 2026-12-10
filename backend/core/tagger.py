@@ -265,6 +265,8 @@ def _write_mb_ids(path: str, mb_updates: dict) -> None:
             tags.delall(f"TXXX:{desc.lower()}")
             if val:
                 tags.add(TXXX(encoding=3, desc=desc, text=[val]))
+            if field == "mb_track_id":
+                _set_ufid(tags, val)
         tags.save(path)
 
     elif ext in (".flac", ".ogg", ".oga", ".opus"):
@@ -294,6 +296,35 @@ def _write_mb_ids(path: str, mb_updates: dict) -> None:
         f.save()
 
 
+# An MP3's recording ID lives in two places: Picard's TXXX "MusicBrainz Track Id"
+# and the UFID frame owned by musicbrainz.org. Players and Aurral (music-metadata)
+# read only the UFID, so tggr writes both and reads TXXX, falling back to UFID.
+UFID_OWNER = "http://musicbrainz.org"
+
+
+def _set_ufid(tags, val: str | None) -> None:
+    from mutagen.id3 import UFID
+    tags.delall(f"UFID:{UFID_OWNER}")
+    if val:
+        tags.add(UFID(owner=UFID_OWNER, data=str(val).encode()))
+
+
+def mp3_recording_ids(path: str) -> tuple[str | None, str | None]:
+    """An MP3's recording ID as (TXXX, UFID); None where missing. Raises when unreadable."""
+    from mutagen.id3 import ID3
+    tags = ID3(path)
+    frames = tags.getall(f"TXXX:{_MB_TXXX['mb_track_id']}") or tags.getall(f"TXXX:{_MB_TXXX['mb_track_id'].lower()}")
+    txxx = str(frames[0].text[0]).strip() if frames and frames[0].text else None
+    u = tags.getall(f"UFID:{UFID_OWNER}")
+    ufid = u[0].data.decode("utf-8", "replace").strip() if u and u[0].data else None
+    return txxx or None, ufid or None
+
+
+def set_mp3_recording_id(path: str, val: str) -> None:
+    """Write the recording ID to both the TXXX frame and the UFID."""
+    _write_mb_ids(path, {"mb_track_id": val})
+
+
 def _read_mb_ids(path: str) -> dict:
     """The MusicBrainz IDs and ReplayGain values from their format-specific tags. Never raises."""
     out: dict = dict.fromkeys([*MB_FIELDS, *RG_FIELDS, *DISC_FIELDS, "aurral_ids"])
@@ -306,6 +337,10 @@ def _read_mb_ids(path: str) -> dict:
                 frames = tags.getall(f"TXXX:{desc}") or tags.getall(f"TXXX:{desc.lower()}")
                 if frames and frames[0].text:
                     out[field] = str(frames[0].text[0]) or None
+            if not out["mb_track_id"]:
+                u = tags.getall(f"UFID:{UFID_OWNER}")
+                if u and u[0].data:
+                    out["mb_track_id"] = u[0].data.decode("utf-8", "replace").strip() or None
             frames = tags.getall(f"TXXX:{AURRAL_TAG}") or tags.getall(f"TXXX:{AURRAL_TAG.lower()}")
             if frames and frames[0].text:
                 out["aurral_ids"] = _aurral_ids(frames[0].text[0])

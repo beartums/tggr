@@ -46,7 +46,8 @@ def _excluded(path: str, patterns: list[str]) -> bool:
 #   3: MusicBrainz IDs (they were written, never read back).
 #   4: MP3 comments (EasyID3 had no "comment" key).
 #   5: Aurral's AURRAL_IDS tag (core/integrations.py unmonitors those tracks).
-READER_VERSION = 5
+#   6: an MP3's recording ID from its UFID frame when it has no TXXX one.
+READER_VERSION = 6
 
 
 _UPSERT = """

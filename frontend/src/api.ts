@@ -213,6 +213,16 @@ export interface LidarrNaming {
   multi_disc_track_format: string
 }
 
+/** Clean up → MP3 recording IDs: the last check or fix (core/mp3ids.py). */
+export interface Mp3Ids {
+  status: 'idle' | 'running' | 'done' | 'error'; action: 'check' | 'fix' | null
+  done: number; total: number; error: string | null; log: string | null; at: number | null
+  fixed: { files: number; failed: { path: string; error: string }[] } | null
+  counts: { add_ufid: number; replace_ufid: number; add_txxx: number }
+  found: { id: number; path: string; action: 'add_ufid' | 'replace_ufid' | 'add_txxx'; to: string; txxx: string | null; ufid: string | null }[]
+  found_total: number
+}
+
 /** Aurral tracks tggr unmonitored (or, in a preview, would). */
 export interface AurralUnmonitor {
   unmonitored: number; already: number; missing: number; failed: number
@@ -667,6 +677,8 @@ export const api = {
     convertible: (roots: string[]) => request<{ available: boolean; folders: { dir: string; root: string; files: { path: string; name: string; ext: string; to: string | null; size: number; protected: boolean; taken: boolean }[] }[] }>(
       'POST', '/api/library/convert', { roots }),
     convert: (paths: string[]) => request<{ job_id: string; files: number }>('POST', '/api/library/convert', { paths }),
+    mp3Ids: () => request<Mp3Ids>('GET', '/api/library/mp3-ids'),
+    mp3IdsStart: (action: 'check' | 'fix') => request<Mp3Ids>('POST', `/api/library/mp3-ids/${action}`),
     emptyFolders: (roots: string[]) => request<{ folders: { dir: string; root: string; count: number; bytes: number; files: string[] }[] }>(
       'POST', '/api/library/empty-folders', { roots }),
     deleteEmptyFolders: (dirs: string[]) => request<{ deleted: number; errors: WriteError[] }>(

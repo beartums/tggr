@@ -1345,3 +1345,26 @@ def list_albums(artist: Optional[str] = None):
         ).fetchall()
     return [{k: r[k] for k in ("album", "artist", "album_artist", "track_count", "cover_track_id", "staged")}
             | {"quality": _dot_counts(r)} for r in rows]
+
+
+# ── Clean up → MP3 recording IDs (core/mp3ids.py) ─────────────────────────
+
+@router.get("/mp3-ids")
+def mp3_ids_status():
+    """The last MP3 recording-ID check or fix: progress, what it found, what it wrote."""
+    from core import mp3ids
+    return mp3ids.status()
+
+
+@router.post("/mp3-ids/{action}")
+def mp3_ids_start(action: str):
+    """check = find MP3s whose TXXX and UFID recording IDs disagree; fix = write what it found."""
+    from core import mp3ids
+    if action not in ("check", "fix"):
+        raise HTTPException(404, "Unknown action")
+    try:
+        return mp3ids.start(action)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))

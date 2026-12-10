@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **MP3 recording IDs reach players and Aurral.** tggr wrote an MP3's
+  recording ID only to the TXXX "MusicBrainz Track Id" frame, but players and
+  Aurral read the UFID frame. tggr now writes both, and reads TXXX first, then
+  UFID. **Clean up → MP3 recording IDs…** finds MP3s whose two frames disagree
+  and makes them match: tggr's TXXX ID wins, and a UFID-only file gets a TXXX
+  copy. Check changes nothing; Fix saves every ID it replaces to a log in
+  tggr's config folder. The first scan after updating re-reads every file.
+
 - **Aurral stops re-downloading what tggr has.** Aurral downloads a monitored
   track again when it loses sight of the file (moved, renamed, or tagged with
   another recording). With **Unmonitor what tggr scans** on (Settings →
