@@ -311,7 +311,8 @@ export const APP_HTML = `
         <div class="settings-hint" data-rescan-status="aurral"></div>
         <div class="tog-row"><button type="button" class="tog" id="setting-aurral-unmonitor" aria-pressed="false">Unmonitor what tggr scans</button>
           <button type="button" class="btn btn-ghost btn-sm" id="aurral-unmonitor-preview" title="List the Aurral tracks that would be unmonitored now (changes nothing)">Preview</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="aurral-unmonitor-now" title="Unmonitor them in Aurral now (saved settings)">Unmonitor now</button></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="aurral-unmonitor-now" title="Unmonitor them in Aurral now (saved settings)">Unmonitor now</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="aurral-unmonitored-open" title="Every track tggr has unmonitored in Aurral, with where its file is now">Unmonitored…</button></div>
         <div class="settings-hint" id="aurral-unmonitor-status"></div>
         <ul class="settings-hint" id="aurral-unmonitor-list" hidden></ul>
       </div>

@@ -94,6 +94,13 @@ def _migrate(conn) -> None:
     # such track. Errors aren't kept, so the next pass tries again.
     conn.execute("CREATE TABLE IF NOT EXISTS aurral_unmonitored (track_mbid TEXT PRIMARY KEY,"
                  " album_mbid TEXT, status TEXT NOT NULL, at REAL NOT NULL)")
+    # What each one was, so the list survives the file moving or going: status
+    # unmonitored = tggr did it, already = Aurral wasn't monitoring it, missing = not in Aurral
+    # ("done" = unmonitored or already, from before these columns).
+    have = {r[1] for r in conn.execute("PRAGMA table_info(aurral_unmonitored)")}
+    for col in ("aurral_id", "title", "artist", "album", "path"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE aurral_unmonitored ADD COLUMN {col} TEXT")
     # The cover image in each album folder (core/covers.py), found at scan time.
     conn.execute("CREATE TABLE IF NOT EXISTS folder_covers (directory TEXT PRIMARY KEY, name TEXT NOT NULL,"
                  " width INTEGER, height INTEGER, bytes INTEGER)")

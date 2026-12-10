@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A list of what tggr unmonitored in Aurral.** Settings → Integrations →
+  Aurral → **Unmonitored…** lists every track the unmonitor passes handled
+  (✓ tggr unmonitored it, ○ Aurral already wasn't monitoring it, ⊘ not in Aurral),
+  with artist, album and title as they were, when, the Aurral track id, and
+  where the file is now (struck through when it has left tggr's library).
+
 - **MP3 recording IDs reach players and Aurral.** tggr wrote an MP3's
   recording ID only to the TXXX "MusicBrainz Track Id" frame, but players and
   Aurral read the UFID frame. tggr now writes both, and reads TXXX first, then
