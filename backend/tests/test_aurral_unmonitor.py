@@ -103,7 +103,7 @@ def test_endpoint_previews_by_default(client, monkeypatch):
     r = client.post("/api/config/aurral/unmonitor?dry_run=false").json()
     assert r["unmonitored"] == 1 and puts == [("11", {"monitored": False})]
     with db() as conn:
-        assert conn.execute("SELECT status FROM aurral_unmonitored WHERE track_mbid='rec-1'").fetchone()[0] == "done"
+        assert conn.execute("SELECT status FROM aurral_unmonitored WHERE track_mbid='rec-1'").fetchone()[0] == "unmonitored"
 
 
 def test_after_scan_only_when_turned_on(client, monkeypatch):
@@ -116,3 +116,21 @@ def test_after_scan_only_when_turned_on(client, monkeypatch):
     client.patch("/api/config", json={"aurral_unmonitor": True})
     integrations.unmonitor_after_scan()
     assert len(started) == 1
+
+
+def test_unmonitored_list_keeps_what_it_was_and_where_it_is(client, monkeypatch):
+    _insert(Path("/music/x/one.m4a"), title="One", artist="A", album="Al",
+            aurral_ids=json.dumps({"albumMbid": "rg-1", "trackMbid": "rec-1"}))
+    _insert(Path("/music/x/two.m4a"), title="Two", artist="A", album="Al",
+            aurral_ids=json.dumps({"albumMbid": "rg-1", "trackMbid": "rec-2"}))
+    fake(monkeypatch, _routes([], {"rg-1": [{"id": "11", "mbid": "rec-1", "title": "One", "monitored": True},
+                                            {"id": "12", "mbid": "rec-2", "title": "Two", "monitored": False}]}))
+    integrations.aurral_unmonitor("http://aurral", "k")
+    with db() as conn:                                    # one file leaves the library
+        conn.execute("DELETE FROM tracks WHERE path = '/music/x/two.m4a'")
+    rows = {r["recording"]: r for r in client.get("/api/config/aurral/unmonitored").json()}
+    assert rows["rec-1"]["status"] == "unmonitored" and rows["rec-1"]["aurral_id"] == "11"
+    assert (rows["rec-1"]["title"], rows["rec-1"]["path"], rows["rec-1"]["now_path"]) == (
+        "One", "/music/x/one.m4a", "/music/x/one.m4a")
+    assert rows["rec-2"]["status"] == "already"
+    assert (rows["rec-2"]["path"], rows["rec-2"]["now_path"]) == ("/music/x/two.m4a", None)

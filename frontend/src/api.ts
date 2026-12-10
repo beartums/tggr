@@ -230,6 +230,14 @@ export interface AurralUnmonitor {
   error: string | null
 }
 
+/** One Aurral track an unmonitor pass handled; now_path null = the file left tggr's library. */
+export interface AurralUnmonitored {
+  recording: string; release_group: string | null
+  status: 'unmonitored' | 'already' | 'missing' | 'done'
+  aurral_id: string | null; title: string | null; artist: string | null; album: string | null
+  path: string | null; now_path: string | null; at: number
+}
+
 export interface AppSettings {
   notify_urls?: string               // Apprise URLs (a secret: never sent back)
   public_url?: string
@@ -844,6 +852,7 @@ export const api = {
     lidarrNaming: () => request<LidarrNaming>('GET', '/api/config/lidarr-naming'),
     rescan: () => request<Record<string, RescanResult>>('POST', '/api/config/rescan'),
     aurralUnmonitor: (dryRun: boolean) => request<AurralUnmonitor>('POST', `/api/config/aurral/unmonitor?dry_run=${dryRun}`),
+    aurralUnmonitored: () => request<AurralUnmonitored[]>('GET', '/api/config/aurral/unmonitored'),
     setLibrary: (path: string, active: boolean) =>
       request<{ active: boolean; removed?: number; job_id?: string | null }>('POST', '/api/config/libraries', { path, active }),
     update: (s: Partial<AppSettings>) => request<AppSettings>('PATCH', '/api/config', s),

@@ -300,6 +300,8 @@ def rescan_aurral(url: str, key: str) -> str:
 # recording it asked for. Aurral looks an album up by its release group
 # (GET /api/library/tracks?albumId=), which lists each track's id, recording
 # and monitored state; PUT /api/library/tracks/:id {"monitored": false}.
+# Every outcome is kept in aurral_unmonitored with the file's tags and path at
+# the time (aurral_unmonitored_list() adds where the file is now).
 
 _unmonitor_lock = threading.Lock()
 
@@ -331,6 +333,7 @@ def aurral_unmonitor(url: str, key: str, *, dry_run: bool = False) -> dict:
         h = {"x-api-key": key}
         res = {"unmonitored": 0, "already": 0, "missing": 0, "failed": 0, "tracks": [], "error": None}
         record: list[tuple] = []
+        files = _aurral_files()
         for album, recordings in sorted(aurral_wanted().items()):
             q = urllib.parse.urlencode({"albumId": album})
             status, body = _request(f"{_base(url)}/api/library/tracks?{q}", headers=h)
@@ -346,11 +349,11 @@ def aurral_unmonitor(url: str, key: str, *, dry_run: bool = False) -> dict:
                 # Not in Aurral's library (an album it no longer has): nothing to unmonitor.
                 if t is None or not str(t.get("id", "")).isdigit():
                     res["missing"] += 1
-                    record.append((rec, album, "missing"))
+                    record.append((rec, album, "missing", None, *files.get(rec, (None,) * 4)))
                     continue
                 if not t.get("monitored"):
                     res["already"] += 1
-                    record.append((rec, album, "done"))
+                    record.append((rec, album, "already", str(t["id"]), *files.get(rec, (None,) * 4)))
                     continue
                 item = {"album": album, "title": t.get("title") or t.get("trackName") or rec, "id": t["id"]}
                 if not dry_run:
@@ -360,18 +363,50 @@ def aurral_unmonitor(url: str, key: str, *, dry_run: bool = False) -> dict:
                         res["failed"] += 1
                         logger.warning("Aurral: unmonitoring track %s failed: %s", t["id"], _why("Aurral", st, b))
                         continue
-                    record.append((rec, album, "done"))
+                    record.append((rec, album, "unmonitored", str(t["id"]), *files.get(rec, (None,) * 4)))
                 res["unmonitored"] += 1
                 res["tracks"].append(item)
         if record and not dry_run:
             from core.database import db
             with db() as conn:
-                conn.executemany("INSERT OR REPLACE INTO aurral_unmonitored (track_mbid, album_mbid, status, at)"
-                                 " VALUES (?, ?, ?, ?)", [(*r, time.time()) for r in record])
+                conn.executemany("INSERT OR REPLACE INTO aurral_unmonitored (track_mbid, album_mbid, status,"
+                                 " aurral_id, title, artist, album, path, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                 [(*r, time.time()) for r in record])
         if not dry_run:
             last["aurral_unmonitor"] = {"at": time.time(), "ok": res["error"] is None and not res["failed"],
                                         "message": unmonitor_message(res)}
         return res
+
+
+def _aurral_files() -> dict[str, tuple]:
+    """{recording Aurral asked for: (title, artist, album, path)} of the scanned files tagged with it."""
+    from core.database import db
+    with db() as conn:
+        rows = conn.execute("SELECT json_extract(aurral_ids, '$.trackMbid'), title, artist, album, path"
+                            " FROM tracks WHERE aurral_ids IS NOT NULL ORDER BY path").fetchall()
+    out: dict[str, tuple] = {}
+    for rec, *info in rows:
+        out.setdefault(rec, tuple(info))
+    return out
+
+
+def aurral_unmonitored_list() -> list[dict]:
+    """Everything the unmonitor passes recorded, newest first, with where the file is now (None = gone)."""
+    from core.database import db
+    now = _aurral_files()
+    with db() as conn:
+        rows = conn.execute("SELECT track_mbid, album_mbid, status, aurral_id, title, artist, album, path, at"
+                            " FROM aurral_unmonitored ORDER BY at DESC, artist, album, title").fetchall()
+    keys = ("recording", "release_group", "status", "aurral_id", "title", "artist", "album", "path", "at")
+    out = []
+    for r in rows:
+        d = dict(zip(keys, r))
+        cur = now.get(d["recording"])
+        d["now_path"] = cur[3] if cur else None
+        for i, k in enumerate(("title", "artist", "album", "path")):
+            d[k] = d[k] or (cur[i] if cur else None)     # rows from before these columns
+        out.append(d)
+    return out
 
 
 def unmonitor_message(res: dict) -> str:

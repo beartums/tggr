@@ -359,6 +359,13 @@ def aurral_unmonitor(dry_run: bool = True):
     return integrations.aurral_unmonitor(s.aurral_url, s.aurral_key, dry_run=dry_run)
 
 
+@router.get("/aurral/unmonitored")
+def aurral_unmonitored():
+    """Every Aurral track the unmonitor passes handled, with where its file is now."""
+    from core import integrations
+    return integrations.aurral_unmonitored_list()
+
+
 class LibraryToggle(BaseModel):
     path: str
     active: bool

@@ -22,6 +22,7 @@ import { openLayoutMove } from './layoutmove'
 import { openDeleteFiles } from './deletefiles'
 import { openEmptyFolders } from './emptyfolders'
 import { openMp3Ids } from './mp3ids'
+import { openAurralUnmonitored } from './aurralList'
 import { openTrashReview } from './trashreview'
 import { openConvertAudio } from './convertaudio'
 import { openMergeAlbums } from './mergealbums'
@@ -4476,6 +4477,8 @@ for (const [id, dryRun] of [['aurral-unmonitor-preview', true], ['aurral-unmonit
     finally { b.disabled = false }
   })
 }
+document.getElementById('aurral-unmonitored-open')!.addEventListener('click', () => {
+  openAurralUnmonitored().catch(e => toast(`Unmonitored list: ${errText(e)}`, 'error')) })
 const coverTargetInput  = document.getElementById('setting-cover-target') as HTMLSelectElement
 const namingPreviewEl    = document.getElementById('naming-preview')!
 const integInputs = {
