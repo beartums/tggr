@@ -21,6 +21,7 @@ import { openParseNames } from './parsenames'
 import { openLayoutMove } from './layoutmove'
 import { openDeleteFiles } from './deletefiles'
 import { openEmptyFolders } from './emptyfolders'
+import { openMp3Ids } from './mp3ids'
 import { openTrashReview } from './trashreview'
 import { openConvertAudio } from './convertaudio'
 import { openMergeAlbums } from './mergealbums'
@@ -4175,6 +4176,8 @@ findReplaceBtn.addEventListener('click', () => {
     openCleanup([...state.selectedIds], async () => { state.tagValues = new Map(); await refreshAfterEdit() }) })
   document.getElementById('cleanup-convert-btn')!.addEventListener('click', () => { shut()
     openConvertAudio(refreshAfterWrite).catch(e => toast(`Convert audio: ${errText(e)}`, 'error')) })
+  document.getElementById('cleanup-mp3ids-btn')!.addEventListener('click', () => { shut()
+    openMp3Ids().catch(e => toast(`MP3 recording IDs: ${errText(e)}`, 'error')) })
   document.getElementById('cleanup-folders-btn')!.addEventListener('click', () => { shut()
     openEmptyFolders(refreshAfterFolders).catch(e => toast(`Empty folders: ${errText(e)}`, 'error')) })
 }
