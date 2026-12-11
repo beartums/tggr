@@ -300,25 +300,33 @@ def rescan_aurral(url: str, key: str) -> str:
 # recording it asked for. Aurral looks an album up by its release group
 # (GET /api/library/tracks?albumId=), which lists each track's id, recording
 # and monitored state; PUT /api/library/tracks/:id {"monitored": false}.
-# Every outcome is kept in aurral_unmonitored with the file's tags and path at
+# A recording is asked about again whenever a file tagged with it is scanned in
+# after the last pass (Aurral downloaded it again). Every outcome is kept in
+# aurral_unmonitored with the file's tags and path at
 # the time (aurral_unmonitored_list() adds where the file is now).
 
 _unmonitor_lock = threading.Lock()
 
 
 def aurral_wanted() -> dict[str, set[str]]:
-    """{release group: {recordings}} Aurral asked for, from scanned files not yet unmonitored."""
+    """
+    {release group: {recordings}} Aurral asked for, from scanned files: ones no
+    pass has handled, and ones with a file scanned in since the last pass (Aurral
+    downloaded it again, so it may be monitored again).
+    """
     from core.database import db
     out: dict[str, set[str]] = {}
     with db() as conn:
-        done = {r[0] for r in conn.execute("SELECT track_mbid FROM aurral_unmonitored")}
-        for (raw,) in conn.execute("SELECT DISTINCT aurral_ids FROM tracks WHERE aurral_ids IS NOT NULL"):
+        done = dict(conn.execute("SELECT track_mbid, at FROM aurral_unmonitored"))
+        rows = conn.execute("SELECT aurral_ids, MAX(COALESCE(first_scanned_at, 0)) FROM tracks"
+                            " WHERE aurral_ids IS NOT NULL GROUP BY aurral_ids")
+        for raw, arrived in rows:
             try:
                 ids = json.loads(raw)
             except ValueError:
                 continue
             album, track = ids.get("albumMbid"), ids.get("trackMbid")
-            if album and track and track not in done:
+            if album and track and (track not in done or (arrived or 0) > done[track]):
                 out.setdefault(album, set()).add(track)
     return out
 

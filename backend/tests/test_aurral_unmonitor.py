@@ -134,3 +134,20 @@ def test_unmonitored_list_keeps_what_it_was_and_where_it_is(client, monkeypatch)
         "One", "/music/x/one.m4a", "/music/x/one.m4a")
     assert rows["rec-2"]["status"] == "already"
     assert (rows["rec-2"]["path"], rows["rec-2"]["now_path"]) == ("/music/x/two.m4a", None)
+
+
+def test_a_file_scanned_in_again_is_asked_about_again(client, monkeypatch):
+    _aurral_files(("rg-1", "rec-1"))
+    puts = []
+    listing = {"rg-1": [{"id": "11", "mbid": "rec-1", "title": "One", "monitored": True}]}
+    fake(monkeypatch, _routes(puts, listing))
+    integrations.aurral_unmonitor("http://aurral", "k")
+    assert integrations.aurral_wanted() == {}
+    # Aurral downloads it again and it is scanned in: asked about (and unmonitored) again.
+    import time
+    time.sleep(0.01)
+    _insert(Path("/music/_ingest/one.m4a"), first_scanned_at=time.time(),
+            aurral_ids=json.dumps({"albumMbid": "rg-1", "trackMbid": "rec-1"}))
+    assert integrations.aurral_wanted() == {"rg-1": {"rec-1"}}
+    assert integrations.aurral_unmonitor("http://aurral", "k")["unmonitored"] == 1 and len(puts) == 2
+    assert integrations.aurral_wanted() == {}

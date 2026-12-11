@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Aurral: a track downloaded again is unmonitored again.** A recording was
+  handled once and then skipped for good. Now, whenever a file Aurral
+  downloaded is scanned in after the last pass, tggr checks that track in
+  Aurral again and unmonitors it if it is monitored.
+
 - **A list of what tggr unmonitored in Aurral.** Settings → Integrations →
   Aurral → **Unmonitored…** lists every track the unmonitor passes handled
   (✓ tggr unmonitored it, ○ Aurral already wasn't monitoring it, ⊘ not in Aurral),
