@@ -69,7 +69,22 @@ _ISSUE_CLAUSES: dict[str, str] = {
     "covers_no_source": "",          # from the view settings: _base_clause()
     # In two groups whose layouts differ (core/groups.py): can't be re-filed.
     "group_layout_conflict": f"group_layout_conflict({layout.GROUP_IDS_SQL})",
+    # Lacks tracks its MusicBrainz release has (core/mbreleases.py; refresh() first).
+    "missing_tracks": "album_short(directory, album)",
 }
+
+
+def _refresh_for(key: str, conn=None) -> None:
+    """Checks whose SQL reads a computed result: bring it up to date first."""
+    from core import mbreleases
+    fn = duplicates.refresh if key.startswith("duplicate_") else mbreleases.refresh if key == "missing_tracks" else None
+    if fn is None:
+        return
+    if conn is not None:
+        fn(conn)
+    else:
+        with db() as c:
+            fn(c)
 
 
 def _issue_clause(key: str, gs: list[dict] | None = None) -> str:
@@ -324,9 +339,7 @@ def _track_filters(v: View) -> tuple[str, list, str]:
         clauses.append("album = ?")
         params.append(v.album)
     if v.issue and v.issue in _ISSUE_CLAUSES:
-        if v.issue.startswith("duplicate_"):
-            with db() as conn:
-                duplicates.refresh(conn)
+        _refresh_for(v.issue)
         clauses.append(_issue_clause(v.issue))
     if v.group == "*":
         clauses.append("id IN (SELECT track_id FROM group_members)")
@@ -342,9 +355,7 @@ def _track_filters(v: View) -> tuple[str, list, str]:
         clauses.append("id IN (SELECT value FROM json_each(?))")
         params.append(json.dumps(v.sel))
     for key in v.issues:
-        if key.startswith("duplicate_"):
-            with db() as conn:
-                duplicates.refresh(conn)
+        _refresh_for(key)
         clauses.append(_issue_clause(key))
     clauses += [_has_clause(k) for k in v.has]
     formats = [f for f in (v.format or "").split(",") if f]
@@ -407,8 +418,7 @@ def _check(conn, key: str) -> dict:
         gone = [r for r in rows if not Path(r["path"]).exists()]
         tracks, albums = len(gone), len({(r["directory"], r["a"]) for r in gone})
     else:
-        if key.startswith("duplicate_"):
-            duplicates.refresh(conn)
+        _refresh_for(key, conn)
         tracks, albums = conn.execute(
             f"SELECT COUNT(*), COUNT(DISTINCT directory || char(0) || COALESCE(album, '')) FROM tracks"
             f" WHERE {_issue_clause(key)}").fetchone()
@@ -1301,6 +1311,10 @@ def album_list(view: View = Depends()):
         staged = {r[0] for r in conn.execute("SELECT track_id FROM staged")}
         moves = staging.load_dirs(conn)
         checks = _album_checks(conn, view, {r["directory"] for r in rows})
+        from core import mbreleases
+        keys = {(r["directory"], r["album"] or "") for r in rows}
+        by_release = mbreleases.expected(conn, keys)
+        gaps = mbreleases.info(keys)
     groups: dict[tuple, list] = {}
     for r in rows:
         groups.setdefault((r["directory"], r["album"] or ""), []).append(r)
@@ -1334,11 +1348,38 @@ def album_list(view: View = Depends()):
             discs[d] = max(filter(None, (discs.get(d), tot)), default=None)
         row["discs"] = len(discs)
         row["expected"] = sum(discs.values()) if discs and all(discs.values()) else None
+        row["expected_from"] = "tags" if row["expected"] is not None else None
+        # Its MusicBrainz release, when kept (core/mbreleases.py), over "n/N" track numbers.
+        if (directory, album) in by_release:
+            row["expected"], row["expected_from"] = by_release[(directory, album)], "musicbrainz"
+        g = gaps.get((directory, album))
+        row["missing"] = g["missing_count"] if g else 0
+        row["missing_tracks"] = [[m["disc"], m["position"], m["title"]] for m in g["missing"]][:40] if g else []
         bitrates = [t["bitrate"] for t in tracks if t["bitrate"]]
         row["bitrate"] = round(sum(bitrates) / len(bitrates)) if bitrates else None
         out.append(row)
     out.sort(key=lambda a: ((a["album_artist"] or a["artist"] or "").casefold(), a["album"].casefold(), a["directory"]))
     return out
+
+
+@router.get("/missing-tracks")
+def missing_tracks(directories: str = Query("")):
+    """
+    The tracks MusicBrainz says these folders' albums lack (the track list's
+    placeholder rows): [{directory, album, disc, position, title, duration}].
+    `directories` is a JSON list.
+    """
+    from core import mbreleases
+    try:
+        dirs = set(json.loads(directories or "[]"))
+    except ValueError:
+        raise HTTPException(400, "directories must be a JSON list")
+    with db() as conn:
+        mbreleases.refresh(conn)
+        keys = {(r[0], r[1]) for r in conn.execute(
+            "SELECT DISTINCT directory, COALESCE(album, '') FROM tracks WHERE directory IN (SELECT value FROM json_each(?))",
+            [json.dumps(sorted(dirs))])}
+    return [{"directory": d, "album": a, **m} for (d, a), g in mbreleases.info(keys).items() for m in g["missing"]]
 
 
 @router.get("/albums")

@@ -530,6 +530,8 @@ export const APP_HTML = `
             <button id="view-albums-btn" class="seg-b" type="button" title="Albums" aria-label="Albums">${ICON.album}</button>
           </div>
           <span id="album-style" class="seg" role="group" aria-label="List or tiles" hidden><button class="seg-b" type="button" data-style="list" title="Album list" aria-label="Album list">${ICON.list}</button><button class="seg-b" type="button" data-style="tiles" title="Album tiles" aria-label="Album tiles">${ICON.tiles}</button></span>
+          <button id="missing-rows-btn" class="ib-solo" type="button" aria-pressed="false" aria-label="Missing tracks"
+            title="Show the tracks MusicBrainz lists for an album that no file here has, as greyed rows (track # order only). Click again to hide them">${ICON.gap}</button>
           <button id="grid-edit-btn" class="btn btn-ghost btn-sm grid-edit-btn" aria-pressed="false">✎</button>
           <button id="grid-discard-btn" class="btn btn-ghost btn-sm" hidden>✕</button>
           <div class="col-picker-wrap">

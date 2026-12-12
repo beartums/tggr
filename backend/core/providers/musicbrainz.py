@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 
@@ -9,10 +10,12 @@ import musicbrainzngs
 from core.multivalue import join_values
 from core.providers.base import MetadataProvider, TrackMetadata
 
+from core.providers import mbpacer
+
 musicbrainzngs.set_useragent("tggr", "0.3.0", "https://github.com/beartums/tggr")
-# MusicBrainz asks for at most one request per second; musicbrainzngs enforces
-# this, but set it explicitly so bulk Auto-fix stays within policy.
-musicbrainzngs.set_rate_limit(1.0, 1)
+# MusicBrainz asks for at most one request per second: mbpacer keeps to it,
+# backing off on 503s, for every request tggr makes.
+mbpacer.install()
 
 _MB_INCLUDES = ["artists", "releases", "release-groups"]
 # MusicBrainz takes release-groups on a recording lookup (each release's type,
@@ -22,17 +25,9 @@ if "release-groups" not in musicbrainzngs.musicbrainz.VALID_INCLUDES["recording"
     musicbrainzngs.musicbrainz.VALID_INCLUDES["recording"].append("release-groups")
 
 
-def _with_retry(fn, *args, attempts: int = 3, **kwargs):
-    """Call a musicbrainzngs function, retrying transient errors with backoff."""
-    delay = 1.0
-    for i in range(attempts):
-        try:
-            return fn(*args, **kwargs)
-        except musicbrainzngs.WebServiceError:
-            if i == attempts - 1:
-                raise
-            time.sleep(delay)
-            delay *= 2
+def _with_retry(fn, *args, **kwargs):
+    """Call a musicbrainzngs function. Retrying is mbpacer's (spaced, backing off), not here."""
+    return fn(*args, **kwargs)
 
 
 def _norm_title(s: str | None) -> str:
@@ -346,8 +341,12 @@ def release_genre(rel: dict) -> str | None:
     return rel["genre"]
 
 
-def get_release(mb_album_id: str) -> dict | None:
-    """One release with every track (cached: the match and the apply both need it)."""
+def get_release(mb_album_id: str, strict: bool = False) -> dict | None:
+    """
+    One release with every track (cached: the match and the apply both need
+    it), kept in core/mbreleases.py for missing tracks. None when MusicBrainz
+    has no such release, or (unless `strict`, which raises) can't be reached.
+    """
     hit = _RELEASE_CACHE.get(mb_album_id)
     if hit and time.time() - hit[0] < _RELEASE_TTL:
         return hit[1]
@@ -355,7 +354,12 @@ def get_release(mb_album_id: str) -> dict | None:
         resp = _with_retry(musicbrainzngs.get_release_by_id, mb_album_id,
                            includes=["recordings", "artist-credits", "release-groups", "media", "tags",
                                      "recording-level-rels", "work-rels", "work-level-rels", "artist-rels"])
+    except musicbrainzngs.ResponseError:
+        _keep(mb_album_id, None)
+        return None
     except Exception:
+        if strict:
+            raise
         return None
     rel = resp.get("release") or {}
     credits = [c for c in rel.get("artist-credit") or [] if isinstance(c, dict)]
@@ -375,9 +379,12 @@ def get_release(mb_album_id: str) -> dict | None:
         # Voted tags: the release's own, else its release group's (where most votes are).
         "tag_list": rel.get("tag-list") or rg.get("tag-list") or [],
         "tracks": [],
+        "media": [],
     }
     for medium in rel.get("medium-list") or []:
         disc = int(medium.get("position") or 1)
+        out["media"].append({"disc": disc, "format": medium.get("format"),
+                             "tracks": len(medium.get("track-list") or [])})
         for t in medium.get("track-list") or []:
             rec = t.get("recording") or {}
             rcred = [c for c in rec.get("artist-credit") or [] if isinstance(c, dict)]
@@ -397,4 +404,14 @@ def get_release(mb_album_id: str) -> dict | None:
             })
     out["discs"] = len({t["disc"] for t in out["tracks"]})
     _RELEASE_CACHE[mb_album_id] = (time.time(), out)
+    _keep(mb_album_id, out)
     return out
+
+
+def _keep(mb_album_id: str, rel: dict | None) -> None:
+    """Every release fetched is kept for missing tracks; never fails the lookup."""
+    try:
+        from core import mbreleases
+        mbreleases.store(mb_album_id, rel)
+    except Exception:
+        logging.getLogger("tggr.musicbrainz").exception("keeping release %s", mb_album_id)

@@ -4,28 +4,24 @@ import pytest
 from core.providers import musicbrainz as mb
 
 
-def test_with_retry_succeeds_after_transient(monkeypatch):
-    monkeypatch.setattr(mb.time, "sleep", lambda *_: None)
+def test_with_retry_leaves_retrying_to_the_pacer():
+    """Retries are mbpacer's (spaced, backing off): a call that fails here fails once."""
     calls = {"n": 0}
 
-    def flaky():
+    def down():
         calls["n"] += 1
-        if calls["n"] < 3:
-            raise musicbrainzngs.WebServiceError("boom")
-        return "ok"
-
-    assert mb._with_retry(flaky) == "ok"
-    assert calls["n"] == 3
-
-
-def test_with_retry_gives_up(monkeypatch):
-    monkeypatch.setattr(mb.time, "sleep", lambda *_: None)
-
-    def always():
         raise musicbrainzngs.WebServiceError("down")
 
     with pytest.raises(musicbrainzngs.WebServiceError):
-        mb._with_retry(always, attempts=2)
+        mb._with_retry(down)
+    assert calls["n"] == 1
+    assert mb._with_retry(lambda: "ok") == "ok"
+
+
+def test_pacer_is_installed():
+    from musicbrainzngs import musicbrainz as lib
+    from core.providers import mbpacer
+    assert lib._safe_read is mbpacer.read and lib.do_rate_limit is False
 
 
 def test_releases_parsing(monkeypatch):

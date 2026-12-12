@@ -168,6 +168,9 @@ async def run_scan_job(job_id: str, directory: str | None = None) -> None:
                     job_id, total, upserted, time.time() - started)
         from core import integrations
         integrations.unmonitor_after_scan()     # Aurral's downloads, now tggr's
+        if not directory:
+            from core import mbreleases
+            mbreleases.wake()                   # new MusicBrainz album ids: fetch their releases
     except ScanCancelled:
         _update_job(job_id, status="cancelled", phase=None, finished_at=time.time())
         logger.info("scan %s cancelled", job_id)

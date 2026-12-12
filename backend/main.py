@@ -56,6 +56,8 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(auto_scan_loop())
     keep = asyncio.create_task(retention_loop())
     sched = asyncio.create_task(workflows.scheduler_loop())
+    from core import mbreleases
+    releases = asyncio.create_task(mbreleases.backfill_loop())
     asyncio.get_running_loop().run_in_executor(None, _reconcile_covers)
     asyncio.get_running_loop().run_in_executor(None, _fill_first_scanned)
     try:
@@ -64,6 +66,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
         keep.cancel()
         sched.cancel()
+        releases.cancel()
 
 
 def _reconcile_covers() -> None:
