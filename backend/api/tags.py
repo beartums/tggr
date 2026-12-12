@@ -340,10 +340,23 @@ def reorganize(req: Reorganize):
             errors += [{"id": r["id"], "name": r["filename"], "error": "destination already exists"} for r, _ in clashes]
         elif clashes and req.on_clash == "remove":
             from api.library import trash_tracks
+            from core import extras
+            from core.fileops import prune_empty_dirs, root_for
             n = len(clashes)
+            # A folder left with no track: its other files (cover, .lrc, .cue,
+            # logs) go too, and then the folder -- as Delete files does.
+            going = [r["id"] for r, _ in clashes]
+            dirs = {r["directory"] for r, _ in clashes}
+            stay = {d: conn.execute(f"SELECT COUNT(*) FROM tracks WHERE directory = ? AND id NOT IN "
+                                    f"({','.join('?' * len(going))})", (d, *going)).fetchone()[0]
+                    for d in dirs | {str(Path(d).parent) for d in dirs}}
+            emptied = [p for p in extras.plan_delete(dirs, stay) if p.whole]
             trashed = trash_tracks(conn, [r for r, _ in clashes],
                                    f"Removed {n} left-over file{'s' if n != 1 else ''}: the same name was already where "
-                                   f"{'they' if n != 1 else 'it'} would move (moved to trash)")
+                                   f"{'they' if n != 1 else 'it'} would move (moved to trash)",
+                                   loose=[src for p in emptied for src, _ in p.items])
+            for p in emptied:
+                prune_empty_dirs(p.src, root_for(p.src, roots) or Path(p.src).parent)
         elif clashes:                                   # replace
             from api.library import trash_tracks
             dests = [d for _, d in clashes]

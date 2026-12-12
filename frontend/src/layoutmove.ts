@@ -74,7 +74,7 @@ export function openLayoutMove(ids: number[], stageChanges: boolean, onDone: (st
   const CLASH: [OnClash, string, string][] = [
     ['leave', 'Leave all', 'Both stay where they are; these files don’t move'],
     ['replace', 'Replace all', 'What’s there now goes to the trash when you press OK (undo in History), and these move in'],
-    ['remove', 'Remove left-overs', 'What’s there stays; these copies go to the trash when you press OK (undo in History)'],
+    ['remove', 'Remove left-overs', 'What’s there stays; these copies go to the trash when you press OK, and a folder left with no tracks goes with its other files (undo in History)'],
   ]
   const okState = () => { okBtn.disabled = moveCount === 0 && !(clashCount && onClash !== 'leave') }
   clashEl.addEventListener('click', (e) => {

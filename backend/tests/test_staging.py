@@ -592,6 +592,21 @@ def test_a_file_already_at_the_destination(client, lib, on_clash):
         assert gone.exists()
 
 
+@needs_ffmpeg
+def test_remove_left_overs_clears_a_folder_left_with_no_tracks(client, lib):
+    _layout(client, lib, "{album}/{track_number:02d} {title}")
+    client.patch("/api/config", json={"stage_changes": False})
+    there, there_id, src, tid = _clash(lib)
+    (src.parent / "Song.lrc").write_text("[00:01]la")
+    (src.parent / "cover.jpg").write_bytes(b"jpg")
+    res = client.post("/api/tags/reorganize", json={"track_ids": [tid], "on_clash": "remove"}).json()
+    assert res["trashed"] == 3
+    assert not src.parent.exists()                                    # folder gone with its .lrc and cover
+    cid = next(c for c in client.get("/api/library/history").json() if c["kind"] == "delete_files")["id"]
+    client.post(f"/api/library/history/{cid}/undo")
+    assert src.exists() and (src.parent / "Song.lrc").exists() and (src.parent / "cover.jpg").exists()
+
+
 def test_layouts_are_listed_per_library_and_validated(client, lib):
     _layout(client, lib, "{album}/{title}")
     libs = {l["name"]: (l["layout"], l["template"]) for l in client.get("/api/config/libraries").json()}
