@@ -84,6 +84,28 @@ class Layouts:
             return None
 
 
+def dest_discs(conn, planned: dict[int, tuple[str, int]]) -> dict[str, int]:
+    """
+    planned: track id -> (the folder it is going to, its disc number). How many
+    disc numbers each of those folders will hold: the arriving tracks' and those
+    of the tracks already there that aren't leaving (for {multi_disc} on a move).
+    """
+    held: dict[str, set] = {}
+    for d, disc in planned.values():
+        held.setdefault(d, set())
+        if disc:
+            held[d].add(disc)
+    dirs = sorted(held)
+    for i in range(0, len(dirs), 500):
+        chunk = dirs[i:i + 500]
+        for tid, d, disc in conn.execute(
+                "SELECT id, directory, CAST(disc_number AS INTEGER) FROM tracks"
+                f" WHERE CAST(disc_number AS INTEGER) > 0 AND directory IN ({','.join('?' * len(chunk))})", chunk):
+            if tid not in planned:
+                held[d].add(disc)
+    return {d: len(s) for d, s in held.items()}
+
+
 def template_for(conn, row) -> str:
     """The layout row's track uses (see Layouts.template). Raises LayoutConflict."""
     from core import groups

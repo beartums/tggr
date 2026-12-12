@@ -269,9 +269,17 @@ def reorganize(req: Reorganize):
         pending = staging.load(conn, list(found))
         staged_dirs = staging.load_dirs(conn)
         assigned = grp.members(conn, list(found))
-        from core.layout import folder_discs
+        from core.layout import dest_discs, folder_discs
+        from core.naming import disc_parts
         discs = folder_discs(conn, [r["directory"] for r in rows])
-        plan: list[tuple] = []          # (row, dest)
+
+        def place(row, tags):
+            if target is None:
+                return staging.plan_path(row, tags, layouts.template(row["path"], assigned.get(row["id"], [])),
+                                         roots, layouts.rules)
+            return _in_library(row, target, req.arrange, roots, layouts, tags, assigned.get(row["id"], []))
+
+        plan: list[tuple] = []          # (row, dest, tags)
         for row in rows:
             name = row["filename"]
             if staged_dirs and staging.moved_path(row["path"], staged_dirs):
@@ -279,17 +287,24 @@ def reorganize(req: Reorganize):
                 continue
             tags = {**staging.effective(row, pending.get(row["id"])), "folder_discs": discs[row["directory"]]}
             try:
-                if target is None:
-                    dest = staging.plan_path(
-                        row, tags,
-                        layouts.template(row["path"], assigned.get(row["id"], [])), roots, layouts.rules,
-                    )
-                else:
-                    dest = _in_library(row, target, req.arrange, roots, layouts, tags, assigned.get(row["id"], []))
+                plan.append((row, place(row, tags), tags))
             except (staging.PlanError, grp.LayoutConflict) as exc:
                 errors.append({"id": row["id"], "name": name, "error": str(exc)})
-                continue
-            plan.append((row, dest))
+        # {multi_disc} counts the discs of the folder a file lands in, not the one
+        # it leaves: CD 2 moving in beside CD 1 is a two-disc folder there.
+        there = dest_discs(conn, {r["id"]: (str(Path(d).parent), disc_parts(t.get("disc_number"))[0])
+                                  for r, d, t in plan})
+        replanned = []
+        for row, dest, tags in plan:
+            n = there.get(str(Path(dest).parent), 0)
+            if n != tags["folder_discs"]:
+                try:
+                    dest = place(row, {**tags, "folder_discs": n})
+                except (staging.PlanError, grp.LayoutConflict) as exc:
+                    errors.append({"id": row["id"], "name": row["filename"], "error": str(exc)})
+                    continue
+            replanned.append((row, dest))
+        plan = replanned
         taken = Counter(d for r, d in plan if d != r["path"])
         moves, in_place = [], []
         for row, dest in plan:

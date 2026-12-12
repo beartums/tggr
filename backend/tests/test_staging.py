@@ -538,6 +538,19 @@ def test_multi_disc_layout_counts_the_discs_in_the_folder(client, lib):
     assert by[cd2] == str(lib / "Shared" / "Split" / "01 D.mp3")      # alone in its folder
 
 
+@needs_ffmpeg
+def test_moving_cd2_beside_cd1_counts_the_discs_where_it_lands(client, lib):
+    _layout(client, lib, "{album}/{multi_disc}-{track_number:02d} {title}")
+    home = lib / "Shared" / "Set"
+    cd1 = _mp3(home / "1-06 Song.mp3")
+    _insert(cd1, title="Song", album="Set", track_number="6", disc_number="1")
+    src = _mp3(lib / "Shared" / "loose" / "Song.mp3")                     # CD 2, alone in its folder
+    tid = _insert(src, title="Song", album="Set", track_number="6", disc_number="2")
+    res = client.post("/api/tags/reorganize", json={"track_ids": [tid], "preview": True}).json()
+    assert res["errors"] == []
+    assert [m["to"] for m in res["moves"]] == [str(home / "2-06 Song.mp3")]
+
+
 def test_layouts_are_listed_per_library_and_validated(client, lib):
     _layout(client, lib, "{album}/{title}")
     libs = {l["name"]: (l["layout"], l["template"]) for l in client.get("/api/config/libraries").json()}

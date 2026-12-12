@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`{multi_disc}` on a move counts the folder a file lands in.** Moving CD 2
+  into the folder that holds CD 1 planned names without the disc number (CD 2's
+  own folder held one disc), so they collided with CD 1's and were left behind
+  as "destination already exists". Move to layout, Move to library and the
+  library-move workflow now count the discs of the destination folder: the
+  ones arriving plus the ones already there.
+
 - **Layout help.** Settings → Layouts lists the tokens as chips: pointing at
   one (or press-and-hold on touch) says what it gives, and a click inserts it
   into the layout you were editing. The ⓘ (also on a group's layout) opens a
