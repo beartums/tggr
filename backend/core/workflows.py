@@ -950,6 +950,7 @@ class Run:
         from api.tags import _in_library, _rows
         from core import groups as grp, staging
         from core.layout import Layouts
+        from core.naming import disc_parts
         self.phase("planning moves")
         layouts = Layouts()
         target = None
@@ -962,6 +963,9 @@ class Run:
             for a in self.going:
                 rows = _rows(conn, a["ids"])
                 tags = self._tags(conn, a)
+                # {multi_disc}: how many discs this album's tracks span, as they'll be written.
+                n = len({disc_parts(t.get("disc_number"))[0] for t in tags.values()} - {0})
+                tags = {k: {**t, "folder_discs": n} for k, t in tags.items()}
                 assigned = grp.members(conn, a["ids"]) if target else {}
                 dests, problem = [], None
                 for row in rows:

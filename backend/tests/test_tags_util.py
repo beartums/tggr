@@ -32,6 +32,33 @@ def test_render_defaults_missing_numbers_to_zero():
     assert out == "00 T.flac"
 
 
+MULTI = "{multi_disc}-{track_number:02d} {title}"
+
+
+@pytest.mark.parametrize("disc, out", [("2", "2-01 So What"), ("1/2", "1-01 So What"), ("", "01 So What")])
+def test_disc_is_the_disc_number_when_there_is_one(disc, out):
+    assert render_template("{disc}-{track_number:02d} {title}", {**SAMPLE, "disc_number": disc}, ".flac") == out + ".flac"
+
+
+@pytest.mark.parametrize("tags, out", [
+    ({"disc_number": "1", "folder_discs": 2}, "1-01 So What"),    # its folder holds 2 discs
+    ({"disc_number": "2", "folder_discs": 2}, "2-01 So What"),
+    ({"disc_number": "1", "folder_discs": 1}, "01 So What"),      # one disc here: token and its "-" go
+    ({"disc_number": "2", "folder_discs": 1}, "01 So What"),      # CD2 in a folder of its own
+    ({"disc_number": "1/2"}, "01 So What"),
+    ({"disc_number": ""}, "01 So What"),
+])
+def test_multi_disc_only_in_a_folder_with_several_discs(tags, out):
+    assert render_template(MULTI, {**SAMPLE, **tags}, ".flac") == out + ".flac"
+
+
+def test_multi_disc_takes_a_format_and_drops_only_one_separator():
+    three = {**SAMPLE, "disc_number": "3", "folder_discs": 3}
+    assert render_template("{multi_disc:02d}.{track_number:02d}", three, ".flac") == "03.01.flac"
+    assert render_template("CD{multi_disc}/{track_number:02d}", SAMPLE, ".flac") == "CD/01.flac"
+    assert render_template("{multi_disc} - {title}", SAMPLE, ".flac") == "- So What.flac"
+
+
 def test_render_bad_template_raises():
     with pytest.raises((KeyError, ValueError, IndexError)):
         render_template("{nonexistent}", SAMPLE, ".flac")
