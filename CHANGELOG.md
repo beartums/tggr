@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Remove left-overs clears the folders it empties.** It trashed the tracks
+  but left their folders' other files (.lrc, covers, .cue, rip logs) and so
+  the folders. A folder left with no track now loses those files too and is
+  removed, as Delete files does; one undo restores it all.
+
 - **Move: files already at the destination.** Move to layout and Move to
   library list them under *Already there* with a choice: **Leave all** (as
   before: they stay put), **Replace all** (what's there goes to the trash,
