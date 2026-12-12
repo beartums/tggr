@@ -198,6 +198,14 @@ export interface AlbumRow {
   // In a Quality-check view: the whole album, not just the tracks listed.
   total?: number; passing?: number
   lookup?: { failing: number; tried: number; last: number | null }   // Missing lyrics: not found so far
+  expected_from: 'musicbrainz' | 'tags' | null   // where `expected` came from
+  missing: number                               // tracks its MusicBrainz release has and it lacks
+  missing_tracks: [number, number, string | null][]   // [disc, position, title], the first 40
+}
+
+/** A track an album's MusicBrainz release has and no file here does (a placeholder row). */
+export interface MissingTrack {
+  directory: string; album: string; disc: number; position: number; title: string | null; duration: number | null
 }
 
 export interface RescanResult { at: number; ok: boolean; message: string }
@@ -362,7 +370,7 @@ export interface ChangeLogEntry {
 
 export interface ScanJob {
   id: string
-  status: 'pending' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted'
+  status: 'pending' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted' | 'paused'
   started_at: number | null
   finished_at: number | null
   total: number
@@ -371,7 +379,7 @@ export interface ScanJob {
   directory?: string | null          // null = whole library
   phase?: string | null              // listing | reading | pruning
   changed?: number | null
-  kind?: 'scan' | 'lyrics' | 'fingerprint' | 'convert'
+  kind?: 'scan' | 'lyrics' | 'fingerprint' | 'convert' | 'mb_releases'
 }
 
 export interface About {
@@ -440,7 +448,7 @@ export interface DiscInfo {
 }
 
 export type IssueKey =
-  'missing_title' | 'missing_artist' | 'missing_album' | 'missing_year' | 'missing_genre' | 'missing_track_number' | 'missing_album_artist' | 'duplicate_tracks' | 'duplicate_albums' | 'missing_files' | 'not_in_layout' | 'missing_lyrics' | 'covers_none' | 'covers_no_folder' | 'covers_no_tracks' | 'covers_both' | 'covers_oversized' | 'mb_no_album' | 'mb_no_release_group' | 'mb_track_ids' | 'mb_mixed_album' | 'rip_near' | 'rip_trouble' | 'group_layout_conflict' | 'src_unconfirmed' | 'covers_no_source'
+  'missing_title' | 'missing_artist' | 'missing_album' | 'missing_year' | 'missing_genre' | 'missing_track_number' | 'missing_album_artist' | 'duplicate_tracks' | 'duplicate_albums' | 'missing_files' | 'not_in_layout' | 'missing_lyrics' | 'covers_none' | 'covers_no_folder' | 'covers_no_tracks' | 'covers_both' | 'covers_oversized' | 'mb_no_album' | 'mb_no_release_group' | 'mb_track_ids' | 'mb_mixed_album' | 'rip_near' | 'rip_trouble' | 'group_layout_conflict' | 'src_unconfirmed' | 'covers_no_source' | 'missing_tracks'
 /** One Quality check: its last count (null: never run), when, and whether it's turned off. */
 export interface IssueEntry { tracks: number | null; albums: number | null; at: number | null; off: boolean }
 export type IssueCount = Record<IssueKey, IssueEntry>
@@ -707,6 +715,8 @@ export const api = {
       const qs = new URLSearchParams(params as Record<string, string>).toString()
       return request<AlbumRow[]>('GET', `/api/library/album-list${qs ? '?' + qs : ''}`)
     },
+    missingTracks: (directories: string[]) =>
+      request<MissingTrack[]>('GET', `/api/library/missing-tracks?${new URLSearchParams({ directories: JSON.stringify(directories) })}`),
     albums: (artist?: string) =>
       request<Album[]>('GET', `/api/library/albums${artist ? '?artist=' + encodeURIComponent(artist) : ''}`),
     selection: (ids: number[]) => request<{ token: string }>('POST', '/api/library/selection', { ids }),

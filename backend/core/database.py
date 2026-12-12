@@ -27,6 +27,9 @@ def get_conn() -> sqlite3.Connection:
     from core import duplicates
     conn.create_function("dup_rank", 1, duplicates.dup_rank)
     conn.create_function("dup_album", 1, duplicates.dup_album)
+    # album_short(directory, album): lacks tracks its MusicBrainz release has (core/mbreleases.py).
+    from core import mbreleases
+    conn.create_function("album_short", 2, mbreleases.album_short)
     # q_match(mode, q, field, ...): the search box's glob/regex modes (core/search.py).
     from core.search import q_match
     conn.create_function("q_match", -1, q_match, deterministic=True)
@@ -305,6 +308,24 @@ def init_db() -> None:
             -- Albums looked up on MusicBrainz with nothing right found, per track:
             -- status 'missing'. Only counts while the track has no mb_album_id.
             -- A MusicBrainz release's track count (the duplicate albums dialog).
+            -- MusicBrainz releases kept for missing tracks (core/mbreleases.py):
+            -- status ok | missing (MusicBrainz has no such release); tracklist is
+            -- JSON [[disc, position, title, seconds], ...], audio media only.
+            CREATE TABLE IF NOT EXISTS mb_releases (
+                id        TEXT PRIMARY KEY,
+                status    TEXT NOT NULL,
+                at        REAL NOT NULL,
+                title     TEXT,
+                tracklist TEXT
+            );
+            CREATE TABLE IF NOT EXISTS mb_release_discs (
+                release_id TEXT NOT NULL,
+                disc       INTEGER NOT NULL,
+                tracks     INTEGER NOT NULL,
+                PRIMARY KEY (release_id, disc)
+            );
+            CREATE INDEX IF NOT EXISTS idx_tracks_mb_album ON tracks(mb_album_id);
+
             CREATE TABLE IF NOT EXISTS mb_release_sizes (
                 mb_album_id TEXT PRIMARY KEY,
                 tracks      INTEGER,

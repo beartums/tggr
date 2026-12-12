@@ -77,6 +77,7 @@ export const QUALITY_ISSUES: { key: IssueKey; label: string; warn?: boolean; gro
   { key: 'duplicate_tracks',     label: 'Duplicate tracks', warn: true },
   { key: 'duplicate_albums',     label: 'Duplicate albums', warn: true },
   { key: 'missing_files',        label: 'Missing files',    warn: true },
+  { key: 'missing_tracks',       label: 'Missing tracks',   warn: true },
   { key: 'not_in_layout',        label: 'Not in layout'    },
   { key: 'group_layout_conflict', label: 'Groups\' layouts clash', warn: true },
   { key: 'missing_lyrics',       label: 'Missing lyrics'   },

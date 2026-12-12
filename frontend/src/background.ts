@@ -12,7 +12,7 @@ const fmtDur = (s: number) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
 const STATUS_CLS: Record<string, string> = {
-  done: 'mb-good', running: 'mb-ok', pending: 'mb-ok', cancelled: 'mb-none', interrupted: 'mb-bad', error: 'mb-bad',
+  done: 'mb-good', running: 'mb-ok', pending: 'mb-ok', cancelled: 'mb-none', interrupted: 'mb-bad', error: 'mb-bad', paused: 'mb-none',
 }
 
 function current(job: ScanJob): string {
@@ -92,6 +92,12 @@ export async function renderBackground(el: HTMLElement): Promise<ScanJob | null>
       return `<tr><td>${fmtTime(j.started_at)}</td><td>Convert audio</td>
         <td><span class="mb-score ${STATUS_CLS[j.status] ?? ''}">${esc(j.status)}</span>${j.error ? `<div class="pr-msg">${esc(j.error)}</div>` : ''}</td>
         <td>${j.scanned.toLocaleString()} / ${j.total.toLocaleString()} files · ${(j.changed ?? 0).toLocaleString()} converted</td><td>${dur}</td></tr>`
+    }
+    if (j.kind === 'mb_releases') {
+      const dur = j.finished_at && j.started_at ? fmtDur(j.finished_at - j.started_at) : j.started_at ? '…' : ''
+      return `<tr><td>${fmtTime(j.started_at)}</td><td title="Track lists of the MusicBrainz releases your albums are tagged with, for Missing tracks; fetched slowly so MusicBrainz isn't hurried">MusicBrainz track lists</td>
+        <td><span class="mb-score ${STATUS_CLS[j.status] ?? ''}">${esc(j.status)}</span>${j.error ? `<div class="pr-msg">${esc(j.error)}</div>` : ''}</td>
+        <td>${j.scanned.toLocaleString()} / ${j.total.toLocaleString()} releases · ${(j.changed ?? 0).toLocaleString()} kept</td><td>${dur}</td></tr>`
     }
     if (j.kind === 'lyrics') {
       const dur = j.finished_at && j.started_at ? fmtDur(j.finished_at - j.started_at) : j.started_at ? '…' : ''

@@ -1,7 +1,7 @@
 import { exportPrefs, importPrefs } from './prefs'
 import { tokenChips, wireTokenChips } from './layouthelp'
 import './style.css'
-import { api, DiscIdResult, DiscInfo, Track, Artist, Album, AlbumRow, LookupResult, AppSettings, Naming, RescanResult, TagValue, IssueCount, IssueEntry, IssueKey, setUnauthorizedHandler, onSessionExpired } from './api'
+import { api, DiscIdResult, DiscInfo, Track, Artist, Album, AlbumRow, LookupResult, AppSettings, Naming, RescanResult, TagValue, IssueCount, IssueEntry, IssueKey, MissingTrack, setUnauthorizedHandler, onSessionExpired } from './api'
 import { toast } from './toast'
 import { esc, fmtDuration, debounce, fmtBytes } from './util'
 import { state, PAGE_SIZES, savePageSize, TAG_FIELDS, DirNode, State, saveColPrefs, BROWSE_TAGS, loadColWidths, saveColWidths, saveColOrder, TagStep, pathKey, ALBUM_COLS, loadAlbumCols, saveAlbumCols, loadAlbumColWidths, saveAlbumColWidths } from './state'
@@ -992,8 +992,15 @@ function drawAlbumList(fetched: AlbumRow[]) {
     : esc(r.artist ?? '')
   const tracks = (r: AlbumRow) => {
     if (r.expected == null) return `${r.tracks}`
-    const cls = r.tracks < r.expected ? 'al-short' : r.tracks > r.expected ? 'al-over' : 'al-full'
-    return `<span class="${cls}" title="${r.tracks} present of ${r.expected} expected (from “n/N” track numbers)">${r.tracks} / ${r.expected}</span>`
+    const from = r.expected_from === 'musicbrainz' ? 'its MusicBrainz release' : '“n/N” track numbers'
+    // MusicBrainz knows which ones: the count is of positions, not files (a duplicate isn't a track found).
+    const short = r.missing > 0 || (r.expected_from !== 'musicbrainz' && r.tracks < r.expected)
+    const cls = short ? 'al-short' : r.tracks > r.expected ? 'al-over' : 'al-full'
+    const list = r.missing_tracks.map(([d, p, t]) => `${r.discs > 1 ? `${d}-` : ''}${p}${t ? ` ${t}` : ''}`)
+    const more = r.missing - list.length
+    const tip = `${r.tracks} present of ${r.expected} expected (from ${from})` +
+      (r.missing ? `\nMissing ${r.missing}${list.length ? `:\n${list.join('\n')}${more > 0 ? `\n+${more} more` : ''}` : ' (some tracks have no track number)'}` : '')
+    return `<span class="${cls}" title="${esc(tip)}">${r.tracks} / ${r.expected}${r.missing ? ` <span class="al-missing">−${r.missing}</span>` : ''}</span>`
   }
   // Staged and not yet written: the track rows' amber, with what's waiting.
   const stagedMark = (r: AlbumRow) => [
@@ -1103,6 +1110,7 @@ function renderViewMode() {
   albumStyleEl.hidden = !albums
   // Sheet edit is for the track list only.
   document.getElementById('grid-edit-btn')!.hidden = albums
+  document.getElementById('missing-rows-btn')!.hidden = albums
   setTopCount()
   albumStyleEl.querySelectorAll<HTMLElement>('[data-style]').forEach(b => b.classList.toggle('active', b.dataset.style === albumStyle))
   viewListBtn.classList.toggle('active',   state.viewMode === 'list')
@@ -1367,6 +1375,38 @@ function renderUnreadable() {
   }
 }
 
+// ─── Missing tracks (placeholder rows) ────────────────────────────────────────
+// The toggle shows, in track # order only, the tracks an album's MusicBrainz
+// release has and no file here has (core/mbreleases.py), as greyed rows that
+// can't be selected or edited.
+const MISSING_PREF = 'tggr.showMissingTracks'
+let showMissing = (() => { try { return localStorage.getItem(MISSING_PREF) === '1' } catch { return false } })()
+let missingRows: MissingTrack[] = []
+const missingRowsBtn = document.getElementById('missing-rows-btn')!
+
+async function loadMissing() {
+  const want = showMissing && !state.sortKey && state.viewMode === 'list' && state.tracks.length > 0
+  const dirs = want ? [...new Set(state.tracks.map(t => t.directory))] : []
+  let rows: MissingTrack[] = []
+  if (dirs.length) { try { rows = await api.library.missingTracks(dirs) } catch { /* the tracks still show */ } }
+  if (!rows.length && !missingRows.length) return
+  missingRows = rows
+  renderTracks()
+}
+
+function renderMissingBtn() {
+  missingRowsBtn.setAttribute('aria-pressed', String(showMissing))
+  missingRowsBtn.classList.toggle('active', showMissing)
+}
+renderMissingBtn()
+missingRowsBtn.addEventListener('click', () => {
+  showMissing = !showMissing
+  try { localStorage.setItem(MISSING_PREF, showMissing ? '1' : '0') } catch { /* this visit only */ }
+  renderMissingBtn()
+  if (showMissing && state.sortKey) toast('Missing tracks show in track # order: click the sorted column until it\'s unsorted', 'info')
+  void loadMissing()
+})
+
 function renderTracks() {
   gridBeforeRender()
   // Emptying the table can clamp the scroll (Quality views measure widths
@@ -1410,7 +1450,47 @@ function renderTracks() {
   if (extra.length) applyColWidths()
   const extraCells = (t: Track) => extra.map(col => `<td class="${col.cls}">${col.render(t)}</td>`).join('')
 
+  // Missing tracks (the toggle): greyed rows where MusicBrainz has a track no file has.
+  const ghostsFor = new Map<string, MissingTrack[]>()
+  for (const m of missingRows) {
+    const k = `${m.directory}\0${m.album}`
+    ghostsFor.set(k, [...(ghostsFor.get(k) ?? []), m])
+  }
+  const ghost = (m: MissingTrack) => {
+    const tr = document.createElement('tr')
+    tr.className = 'row-ghost'
+    tr.title = `Missing: MusicBrainz lists ${m.title ? `“${m.title}”` : 'this track'} on the release (disc ${m.disc}, track ${m.position}); no file here has it`
+    let cells = `${state.visibleCols.has('quality') ? '<td class="col-quality"></td>' : ''}<td class="col-check"></td>`
+    for (const col of visibleCols) {
+      if (col.key === 'quality') continue
+      const v = col.key === 'title' ? `<span class="ghost-title">${esc(m.title ?? '(untitled)')}</span>`
+        : col.key === 'track_number' ? String(m.position)
+        : col.key === 'disc_number' ? String(m.disc)
+        : col.key === 'duration' ? fmtDuration(m.duration)
+        : ''
+      cells += `<td class="${col.cls}">${v}</td>`
+      if (col.key === 'title') cells += extra.map(c => `<td class="${c.cls}"></td>`).join('')
+    }
+    if (!afterTitle) cells += extra.map(c => `<td class="${c.cls}"></td>`).join('')
+    tr.innerHTML = cells
+    trackTbody.appendChild(tr)
+  }
+  const place = (t: Track | null, prevKey: string | null) => {
+    const key = t ? `${t.directory}\0${t.album ?? ''}` : null
+    // Left the previous album: what it still lacks goes after its last track.
+    if (prevKey && prevKey !== key) { (ghostsFor.get(prevKey) ?? []).forEach(ghost); ghostsFor.delete(prevKey) }
+    if (!t || !key) return
+    const d = parseInt(String(t.disc_number ?? '1'), 10) || 1, n = parseInt(String(t.track_number ?? ''), 10)
+    if (!n) return
+    const waiting = ghostsFor.get(key) ?? []
+    const now = waiting.filter(m => m.disc < d || (m.disc === d && m.position < n))
+    now.forEach(ghost)
+    if (now.length) ghostsFor.set(key, waiting.filter(m => !now.includes(m)))
+  }
+  let prevKey: string | null = null
+
   for (const t of displayedTracks) {
+    if (missingRows.length) { place(t, prevKey); prevKey = `${t.directory}\0${t.album ?? ''}` }
     const selected = state.selectedIds.has(t.id)
     const tr = document.createElement('tr')
     tr.dataset.id = String(t.id)
@@ -1453,6 +1533,8 @@ function renderTracks() {
     })
     trackTbody.appendChild(tr)
   }
+  // The last page: what the last album lacks after its end (else it may continue on the next page).
+  if (missingRows.length && state.offset + state.tracks.length >= state.total) place(null, prevKey)
   if (state.tracks.length && state.offset + state.tracks.length >= state.total) renderUnreadable()
   tableWrapEl.scrollTop = scrollTop; tableWrapEl.scrollLeft = scrollLeft
   gridAfterRender()
@@ -2797,8 +2879,10 @@ async function loadTracks() {
     if (!state.unreadable.total && emptiedInPlace(result.total)) { trackLoading.hidden = true; leaveEmptiedView(); return }
     state.tracks = result.tracks.map(overlayStaged)
     state.total  = result.total
+    missingRows = []
     void refreshReviewButton()        // no track shows as staged without the Review button
     renderTracks()
+    void loadMissing()
     renderPagination()
     if (state.viewMode === 'albums' && albumStyle === 'list') renderAlbumList()   // same filters as the tracks
     setSearchInvalid('')
