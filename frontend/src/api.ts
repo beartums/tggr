@@ -774,11 +774,14 @@ export const api = {
         'POST', '/api/tags/rename', req),
     // target: Move to library (a library root, and keep folders or use its layout)
     refilePreview: (trackIds: number[], target?: { library?: string; arrange: 'keep' | 'layout' }) =>
-      request<{ moves: { id: number; from: string; to: string }[]; in_place: number; errors: WriteError[]; folders: ExtrasFolder[] }>(
+      request<{ moves: { id: number; from: string; to: string }[]; in_place: number; errors: WriteError[]; folders: ExtrasFolder[];
+                clashes: { id: number; name: string; from: string; to: string }[] }>(
         'POST', '/api/tags/reorganize', { track_ids: trackIds, preview: true, ...(target ?? {}) }),
-    refile: (trackIds: number[], extras: Record<string, boolean> = {}, target?: { library?: string; arrange: 'keep' | 'layout' }) =>
-      request<{ planned: number; moved: number; staged: boolean; errors: WriteError[]; missing?: number }>(
-        'POST', '/api/tags/reorganize', { track_ids: trackIds, extras, ...(target ?? {}) }),
+    // onClash: a file already at the destination -- leave both, replace it, or remove ours (the left-over)
+    refile: (trackIds: number[], extras: Record<string, boolean> = {}, target?: { library?: string; arrange: 'keep' | 'layout' },
+             onClash: 'leave' | 'replace' | 'remove' = 'leave') =>
+      request<{ planned: number; moved: number; staged: boolean; errors: WriteError[]; missing?: number; trashed?: number }>(
+        'POST', '/api/tags/reorganize', { track_ids: trackIds, extras, ...(target ?? {}), on_clash: onClash }),
     moveTo: (trackIds: number[], folder: string) =>
       request<{ planned: number; moved: number; staged: boolean; errors: WriteError[]; missing?: number }>(
         'POST', '/api/tags/move-to', { track_ids: trackIds, folder }),

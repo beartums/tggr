@@ -228,6 +228,10 @@ class Reorganize(BaseModel):
     # "layout" = where that library's layout puts it (groups' layouts still win).
     library: Optional[str] = None
     arrange: str = "keep"
+    # A file already at the destination: "leave" both where they are; "replace"
+    # it (it goes to the trash, then this one moves in); "remove" this one, the
+    # left-over (to the trash). Trash is undoable from History.
+    on_clash: str = "leave"
 
 
 @router.post("/reorganize")
@@ -252,6 +256,8 @@ def reorganize(req: Reorganize):
     from core.layout import Layouts
     if not req.track_ids:
         raise HTTPException(400, "No track IDs provided")
+    if req.on_clash not in ("leave", "replace", "remove"):
+        raise HTTPException(400, "on_clash: leave, replace or remove")
     layouts = Layouts()
     roots = layouts.roots
     errors = []
@@ -269,9 +275,17 @@ def reorganize(req: Reorganize):
         pending = staging.load(conn, list(found))
         staged_dirs = staging.load_dirs(conn)
         assigned = grp.members(conn, list(found))
-        from core.layout import folder_discs
+        from core.layout import dest_discs, folder_discs
+        from core.naming import disc_parts
         discs = folder_discs(conn, [r["directory"] for r in rows])
-        plan: list[tuple] = []          # (row, dest)
+
+        def place(row, tags):
+            if target is None:
+                return staging.plan_path(row, tags, layouts.template(row["path"], assigned.get(row["id"], [])),
+                                         roots, layouts.rules)
+            return _in_library(row, target, req.arrange, roots, layouts, tags, assigned.get(row["id"], []))
+
+        plan: list[tuple] = []          # (row, dest, tags)
         for row in rows:
             name = row["filename"]
             if staged_dirs and staging.moved_path(row["path"], staged_dirs):
@@ -279,19 +293,26 @@ def reorganize(req: Reorganize):
                 continue
             tags = {**staging.effective(row, pending.get(row["id"])), "folder_discs": discs[row["directory"]]}
             try:
-                if target is None:
-                    dest = staging.plan_path(
-                        row, tags,
-                        layouts.template(row["path"], assigned.get(row["id"], [])), roots, layouts.rules,
-                    )
-                else:
-                    dest = _in_library(row, target, req.arrange, roots, layouts, tags, assigned.get(row["id"], []))
+                plan.append((row, place(row, tags), tags))
             except (staging.PlanError, grp.LayoutConflict) as exc:
                 errors.append({"id": row["id"], "name": name, "error": str(exc)})
-                continue
-            plan.append((row, dest))
+        # {multi_disc} counts the discs of the folder a file lands in, not the one
+        # it leaves: CD 2 moving in beside CD 1 is a two-disc folder there.
+        there = dest_discs(conn, {r["id"]: (str(Path(d).parent), disc_parts(t.get("disc_number"))[0])
+                                  for r, d, t in plan})
+        replanned = []
+        for row, dest, tags in plan:
+            n = there.get(str(Path(dest).parent), 0)
+            if n != tags["folder_discs"]:
+                try:
+                    dest = place(row, {**tags, "folder_discs": n})
+                except (staging.PlanError, grp.LayoutConflict) as exc:
+                    errors.append({"id": row["id"], "name": row["filename"], "error": str(exc)})
+                    continue
+            replanned.append((row, dest))
+        plan = replanned
         taken = Counter(d for r, d in plan if d != r["path"])
-        moves, in_place = [], []
+        moves, in_place, clashes = [], [], []
         for row, dest in plan:
             if dest == row["path"]:
                 in_place.append(row)
@@ -299,10 +320,11 @@ def reorganize(req: Reorganize):
                 errors.append({"id": row["id"], "name": row["filename"],
                                "error": f"{taken[dest]} selected files would land on {Path(dest).name}"})
             elif Path(dest).exists() and not staging._same(row["path"], dest):
-                errors.append({"id": row["id"], "name": row["filename"], "error": "destination already exists"})
+                clashes.append((row, dest))
             else:
                 moves.append((row, dest))
         if req.preview:
+            clash_out = [{"id": r["id"], "name": r["filename"], "from": r["path"], "to": d} for r, d in clashes]
             from core import extras
             went = {r["path"]: d for r, d in moves}
             stay = {str(Path(o).parent) for o in went} | {str(Path(o).parent.parent) for o in went}
@@ -312,7 +334,28 @@ def reorganize(req: Reorganize):
             folders = [{**p.describe(), "bring": req.extras.get(p.src, p.whole)}
                        for p in extras.plan(went, left, staging.occupied(conn, went)) if p.items]
             return {"moves": [{"id": r["id"], "from": r["path"], "to": d} for r, d in moves],
-                    "in_place": len(in_place), "errors": errors, "folders": folders}
+                    "in_place": len(in_place), "errors": errors, "folders": folders, "clashes": clash_out}
+        trashed = 0
+        if clashes and req.on_clash == "leave":
+            errors += [{"id": r["id"], "name": r["filename"], "error": "destination already exists"} for r, _ in clashes]
+        elif clashes and req.on_clash == "remove":
+            from api.library import trash_tracks
+            n = len(clashes)
+            trashed = trash_tracks(conn, [r for r, _ in clashes],
+                                   f"Removed {n} left-over file{'s' if n != 1 else ''}: the same name was already where "
+                                   f"{'they' if n != 1 else 'it'} would move (moved to trash)")
+        elif clashes:                                   # replace
+            from api.library import trash_tracks
+            dests = [d for _, d in clashes]
+            there = {r["path"]: r for r in conn.execute(
+                f"SELECT * FROM tracks WHERE path IN ({','.join('?' * len(dests))})", dests)}
+            n = len(dests)
+            trashed = trash_tracks(conn, list(there.values()),
+                                   f"Replaced {n} file{'s' if n != 1 else ''} by the ones moving in (moved to trash)",
+                                   loose=[d for d in dests if d not in there])
+            moves += [(r, d) for r, d in clashes if not Path(d).exists()]
+            errors += [{"id": r["id"], "name": r["filename"], "error": "couldn't move what was there to the trash"}
+                       for r, d in clashes if Path(d).exists()]
         where = f"to {target.name}" if target is not None else "to the layout"
         step = staging.Step(conn, f"Move {len(moves)} file{'s' if len(moves) != 1 else ''} {where}")
         for row in in_place:
@@ -323,7 +366,7 @@ def reorganize(req: Reorganize):
         res = _finish(conn, step, [r["id"] for r, _ in moves])
     moved = 0 if res["staged"] else res["applied"]
     return {"planned": len(moves), "moved": moved, "errors": errors + res.get("errors", []),
-            "staged": res["staged"], "missing": res.get("missing", 0)}
+            "staged": res["staged"], "missing": res.get("missing", 0), "trashed": trashed}
 
 
 def _in_library(row, target: Path, arrange: str, roots, layouts, tags: dict, groups: list) -> str:

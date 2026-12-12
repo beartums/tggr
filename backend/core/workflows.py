@@ -967,6 +967,17 @@ class Run:
                 n = len({disc_parts(t.get("disc_number"))[0] for t in tags.values()} - {0})
                 tags = {k: {**t, "folder_discs": n} for k, t in tags.items()}
                 assigned = grp.members(conn, a["ids"]) if target else {}
+                if target:
+                    # ...and what the folders it lands in already hold (CD 2 joining CD 1).
+                    from core.layout import dest_discs
+                    try:
+                        landing = {r["id"]: (str(Path(_in_library(r, target, "layout", layouts.roots, layouts, tags[r["id"]],
+                                                                    assigned.get(r["id"], []))).parent),
+                                             disc_parts(tags[r["id"]].get("disc_number"))[0]) for r in rows}
+                        there = dest_discs(conn, landing)
+                        tags = {k: {**t, "folder_discs": there.get(landing[k][0], n)} for k, t in tags.items()}
+                    except (staging.PlanError, grp.LayoutConflict):
+                        pass                                   # reported per track below
                 dests, problem = [], None
                 for row in rows:
                     try:

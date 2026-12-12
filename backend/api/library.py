@@ -654,6 +654,30 @@ def fingerprint_status():
     return {"tracks": total, "fingerprinted": done, "available": fingerprintjob.available()}
 
 
+def trash_tracks(conn, rows, title: str, loose: list[str] = ()) -> int:
+    """Move these tracks' files (and `loose` files tggr doesn't track) to the
+    trash and drop the tracks' rows, as one History entry that undo reverses."""
+    from core import trash
+    import uuid
+    snaps, moved = [], []
+    for r in rows:
+        snap = snapshot(r)
+        src = Path(r["path"])
+        snap["_trash"] = str(trash.move_in(src, f"{r['id']}_{src.name}")) if src.exists() else None
+        snaps.append(snap)
+    for f in loose:
+        try:
+            moved.append({"src": f, "dst": str(trash.move_in(Path(f), f"replaced_{uuid.uuid4().hex[:8]}_{Path(f).name}"))})
+        except OSError:
+            continue
+    if rows:
+        ids = [r["id"] for r in rows]
+        conn.execute(f"DELETE FROM tracks WHERE id IN ({','.join('?' * len(ids))})", ids)
+    if snaps or moved:
+        log_change(conn, "delete_files", title, snaps, files=moved)
+    return len(snaps) + len(moved)
+
+
 class DeleteFiles(BaseModel):
     track_ids: list[int]
     preview: bool = False
