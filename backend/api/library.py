@@ -128,6 +128,7 @@ def _tracks(conn, rows) -> list[dict]:
     writable: dict[str, bool] = {}
     present: dict[str, set] = {}   # folder -> file names on disk (missing-file flag)
     dups = _duplicate_marks(conn, ids)
+    discs = layout.folder_discs(conn, dirs_shown)       # for {multi_disc}
     out = []
     for r in rows:
         e = entries.get(r["id"])
@@ -141,7 +142,7 @@ def _tracks(conn, rows) -> list[dict]:
                 present[d] = set(os.listdir(d))
             except OSError:
                 present[d] = set()
-        where = layouts.expected(r, assigned.get(r["id"], []))
+        where = layouts.expected({**dict(r), "folder_discs": discs.get(d, 0)}, assigned.get(r["id"], []))
         out.append({**dict(r), "staged": e, "read_only": not writable[d],
                     "missing": r["filename"] not in present[d],
                     "folder_cover": d in with_cover,

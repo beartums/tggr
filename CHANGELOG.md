@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Disc numbers in layouts: `{disc}` and `{multi_disc}`.** `{disc}` is the
+  disc number when the track has one. `{multi_disc}` is the disc number only
+  when the track's folder holds more than one disc number (a multi-CD set in
+  one folder). Otherwise each is nothing, along with the one separator after
+  it, so `{multi_disc}-{track_number:02d} {title}` names a two-CD set's tracks
+  `1-05 …`, `2-05 …`, and a single CD's (or a CD 2 in its own folder) `05 …`.
+  Works in every layout (standard, library, group), rename-on-save, re-file
+  and the Quality "Not in layout" check.
+
 - **Aurral: a track downloaded again is unmonitored again.** A recording was
   handled once and then skipped for good. Now, whenever a file Aurral
   downloaded is scanned in after the last pass, tggr checks that track in

@@ -524,6 +524,20 @@ def test_not_in_layout_lists_misfiled_tracks_with_their_layout_path(client, lib)
     assert by[good] is None and by[xmas] is None
 
 
+def test_multi_disc_layout_counts_the_discs_in_the_folder(client, lib):
+    _layout(client, lib, "{album}/{multi_disc}-{track_number:02d} {title}")
+    two = lib / "Shared" / "Set"
+    d1 = _insert(two / "a.mp3", title="A", album="Set", track_number="1", disc_number="1")
+    d2 = _insert(two / "b.mp3", title="B", album="Set", track_number="1", disc_number="2")
+    one = _insert(lib / "Shared" / "Single" / "c.mp3", title="C", album="Single", track_number="1", disc_number="1")
+    cd2 = _insert(lib / "Shared" / "Split" / "d.mp3", title="D", album="Split", track_number="1", disc_number="2")
+    by = {t["id"]: t["layout_path"] for t in client.get("/api/library/tracks").json()["tracks"]}
+    assert by[d1] == str(lib / "Shared" / "Set" / "1-01 A.mp3")
+    assert by[d2] == str(lib / "Shared" / "Set" / "2-01 B.mp3")
+    assert by[one] == str(lib / "Shared" / "Single" / "01 C.mp3")
+    assert by[cd2] == str(lib / "Shared" / "Split" / "01 D.mp3")      # alone in its folder
+
+
 def test_layouts_are_listed_per_library_and_validated(client, lib):
     _layout(client, lib, "{album}/{title}")
     libs = {l["name"]: (l["layout"], l["template"]) for l in client.get("/api/config/libraries").json()}

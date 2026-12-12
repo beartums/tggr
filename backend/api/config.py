@@ -553,12 +553,14 @@ def rename_preview(req: RenamePreviewRequest):
         from core import staging
         from core.database import db
 
+        from core.layout import folder_discs
         with db() as conn:
             row = conn.execute("SELECT * FROM tracks WHERE id = ?", (req.track_id,)).fetchone()
+            discs = folder_discs(conn, [row["directory"]])[row["directory"]] if row else 0
         if not row:
             return {"ok": False, "error": "Track not found"}
         try:
-            dest = staging.plan_path(row, {**dict(row), **(req.tags or {})},
+            dest = staging.plan_path(row, {**dict(row), "folder_discs": discs, **(req.tags or {})},
                                      req.template, get_library_roots(), rules)
         except staging.PlanError as exc:
             return {"ok": False, "error": str(exc)}

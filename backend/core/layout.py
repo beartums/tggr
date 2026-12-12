@@ -19,12 +19,29 @@ from pathlib import Path
 from core.fileops import root_for
 from core.naming import NamingRules, render_template
 
-# Columns the SQL function takes, in order (see sql_function); the last is
-# the track's group ids, comma-joined.
+# Columns the SQL function takes, in order (see sql_function); the last two
+# are how many disc numbers the track's folder holds ({multi_disc}) and the
+# track's group ids, comma-joined.
 COLUMNS = ("path", "title", "artist", "album", "album_artist", "year", "genre",
-           "track_number", "disc_number", "group_ids")
+           "track_number", "disc_number", "folder_discs", "group_ids")
+# CAST takes the leading number: "1/2" -> 1.
+FOLDER_DISCS_SQL = ("(SELECT count(DISTINCT CAST(d.disc_number AS INTEGER)) FROM tracks d"
+                    " WHERE d.directory = tracks.directory AND CAST(d.disc_number AS INTEGER) > 0)")
 GROUP_IDS_SQL = "(SELECT group_concat(group_id) FROM group_members WHERE track_id = tracks.id)"
-SQL_ARGS = ", ".join(COLUMNS[:-1]) + ", " + GROUP_IDS_SQL
+SQL_ARGS = ", ".join(COLUMNS[:-2]) + ", " + FOLDER_DISCS_SQL + ", " + GROUP_IDS_SQL
+
+
+def folder_discs(conn, directories) -> dict[str, int]:
+    """How many disc numbers each folder's tracks have (for {multi_disc})."""
+    dirs = sorted({str(d) for d in directories})
+    out = {d: 0 for d in dirs}
+    for i in range(0, len(dirs), 500):
+        chunk = dirs[i:i + 500]
+        out.update({r[0]: r[1] for r in conn.execute(
+            "SELECT directory, count(DISTINCT CAST(disc_number AS INTEGER)) FROM tracks"
+            f" WHERE CAST(disc_number AS INTEGER) > 0 AND directory IN ({','.join('?' * len(chunk))})"
+            " GROUP BY directory", chunk)})
+    return out
 
 
 class Layouts:

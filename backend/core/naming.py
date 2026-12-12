@@ -100,11 +100,45 @@ def _the(s: str) -> str:
     return f"{m.group(2)}, {m.group(1)}{m.group(3)}" if m and m.group(2) else s
 
 
+def disc_parts(value) -> tuple[int, int]:
+    """A disc tag as (number, total): "2" -> (2, 0), "1/2" -> (1, 2), "" -> (0, 0)."""
+    m = re.match(r'\s*(\d*)\s*(?:/\s*(\d+))?', str(value or ''))
+    return int(m.group(1) or 0), int(m.group(2) or 0)
+
+
+def is_multi_disc(tags: dict) -> bool:
+    """A multi-CD set in one folder: the folder (folder_discs, counted by the
+    caller) holds more than one disc number. Discs in folders of their own
+    are told apart by the folder, so the name doesn't repeat it."""
+    return int(tags.get('folder_discs') or 0) >= 2
+
+
+# {disc} without a disc number, {multi_disc} outside a multi-disc folder: a
+# marker, removed with the one separator that follows it once rendered.
+_NO_DISC_MARK = '\x00'
+_NO_DISC = re.compile(re.escape(_NO_DISC_MARK) + r'[-_. ]?')
+
+
+class _MaybeDisc:
+    """{disc} / {multi_disc}: the disc number (any int format spec, e.g. :02d), or the marker."""
+
+    def __init__(self, n: int):
+        self.n = n
+
+    def __format__(self, spec: str) -> str:
+        return format(self.n, spec) if self.n else _NO_DISC_MARK
+
+
 def render_template(template: str, tags: dict, ext: str, rules: NamingRules = NamingRules()) -> str:
     """
     Render a rename template into a sanitized path relative to the track's library root,
     with the given extension. Raises ValueError/KeyError on a bad template.
     {artist_the}, {album_artist_the} and {album_the} are the "Name, The" forms.
+    {disc} is the disc number when the track has one; {multi_disc} only when
+    its folder holds more than one disc number (folder_discs, counted by the
+    caller). Otherwise each is nothing, together with one separator after it,
+    so "{multi_disc}-{track_number:02d}" gives "2-05" or "05". {disc_number}
+    is always a number (0 when unset).
     Each value is cleaned on its own (clean_value), so only the template's own
     "/" makes folders; each resulting name then loses leading/trailing dots and
     spaces (a trailing dot isn't allowed over SMB, though Lidarr keeps it).
@@ -125,9 +159,12 @@ def render_template(template: str, tags: dict, ext: str, rules: NamingRules = Na
     rel = template.format(
         track_number=track_num,
         disc_number=disc_num,
+        disc=_MaybeDisc(disc_num),
+        multi_disc=_MaybeDisc(disc_num if is_multi_disc(tags) else 0),
         **{k: clean_value(fields[k], rules) for k in text},
         **{f"{k}_the": clean_value(_the(fields[k]), rules) for k in ('artist', 'album_artist', 'album')},
     )
+    rel = _NO_DISC.sub('', rel)
     parts = [_safe(p) for p in rel.replace('\\', '/').split('/') if p]
     if not parts:
         raise ValueError("template produced an empty path")

@@ -269,21 +269,23 @@ def reorganize(req: Reorganize):
         pending = staging.load(conn, list(found))
         staged_dirs = staging.load_dirs(conn)
         assigned = grp.members(conn, list(found))
+        from core.layout import folder_discs
+        discs = folder_discs(conn, [r["directory"] for r in rows])
         plan: list[tuple] = []          # (row, dest)
         for row in rows:
             name = row["filename"]
             if staged_dirs and staging.moved_path(row["path"], staged_dirs):
                 errors.append({"id": row["id"], "name": name, "error": "its folder is staged to move -- write that first"})
                 continue
+            tags = {**staging.effective(row, pending.get(row["id"])), "folder_discs": discs[row["directory"]]}
             try:
                 if target is None:
                     dest = staging.plan_path(
-                        row, staging.effective(row, pending.get(row["id"])),
+                        row, tags,
                         layouts.template(row["path"], assigned.get(row["id"], [])), roots, layouts.rules,
                     )
                 else:
-                    dest = _in_library(row, target, req.arrange, roots, layouts,
-                                       staging.effective(row, pending.get(row["id"])), assigned.get(row["id"], []))
+                    dest = _in_library(row, target, req.arrange, roots, layouts, tags, assigned.get(row["id"], []))
             except (staging.PlanError, grp.LayoutConflict) as exc:
                 errors.append({"id": row["id"], "name": name, "error": str(exc)})
                 continue

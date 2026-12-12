@@ -456,7 +456,9 @@ def stage_edit(conn, row, tags: dict, step: Step | None = None) -> None:
         roots = get_library_roots()
         from core.groups import LayoutConflict
         try:
-            dest = plan_path(row, effective(row, entry), template_for(conn, row), roots,
+            from core.layout import folder_discs
+            discs = folder_discs(conn, [row["directory"]])[row["directory"]]
+            dest = plan_path(row, {**effective(row, entry), "folder_discs": discs}, template_for(conn, row), roots,
                              NamingRules.from_settings(app))
         except (PlanError, LayoutConflict):
             return  # leave the file where it is (a group conflict shows in Quality)
