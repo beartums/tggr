@@ -97,7 +97,7 @@ export const APP_HTML = `
           <input id="setting-rename-template" type="text" spellcheck="false" aria-label="Default layout" />
           <div id="rename-preview" class="rename-preview"></div>
         </label>
-        <p class="settings-hint">Variables: {title} {artist} {album} {album_artist} {year} {genre} {track_number:02d} {disc} (the disc number, if the track has one) {multi_disc} (the disc number only when its folder holds more than one disc; otherwise nothing, so {multi_disc}-{track_number:02d} gives 2-05 or 05), and {artist_the} {album_artist_the} {album_the} ("The Pogues" → "Pogues, The", as Lidarr names folders).</p>
+        <div id="layout-tokens"></div>
         <label class="settings-toggle">
           <input id="setting-rename-on-save" type="checkbox" />
           <span>Rename files on save — saving a track's tags also plans a move to where its layout puts it</span>

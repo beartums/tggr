@@ -1,4 +1,5 @@
 import { exportPrefs, importPrefs } from './prefs'
+import { tokenChips, wireTokenChips } from './layouthelp'
 import './style.css'
 import { api, DiscIdResult, DiscInfo, Track, Artist, Album, AlbumRow, LookupResult, AppSettings, Naming, RescanResult, TagValue, IssueCount, IssueEntry, IssueKey, setUnauthorizedHandler, onSessionExpired } from './api'
 import { toast } from './toast'
@@ -4642,6 +4643,9 @@ const coverFolderSizeInput = document.getElementById('setting-cover-folder-size'
 const libraryRootsInput = document.getElementById('setting-library-roots') as HTMLTextAreaElement
 const libraryRootsDefaultEl   = document.getElementById('library-roots-default')!
 const libraryRootsEffectiveEl = document.getElementById('library-roots-effective')!
+const layoutTokensEl = document.getElementById('layout-tokens')!
+layoutTokensEl.innerHTML = tokenChips()
+wireTokenChips(layoutTokensEl)
 const renameTemplateInput = document.getElementById('setting-rename-template') as HTMLInputElement
 const renamePreviewEl   = document.getElementById('rename-preview')!
 const replaygainStatusEl = document.getElementById('replaygain-status')!

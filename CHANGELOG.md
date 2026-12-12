@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Layout help.** Settings → Layouts lists the tokens as chips: pointing at
+  one (or press-and-hold on touch) says what it gives, and a click inserts it
+  into the layout you were editing. The ⓘ (also on a group's layout) opens a
+  help dialog: how a layout is chosen, every token with an example value, and
+  example layouts rendered for a sample track, each with **Use**.
+
 - **Disc numbers in layouts: `{disc}` and `{multi_disc}`.** `{disc}` is the
   disc number when the track has one. `{multi_disc}` is the disc number only
   when the track's folder holds more than one disc number (a multi-CD set in

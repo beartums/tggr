@@ -2246,3 +2246,16 @@ button.scan-status[hidden] { display: none; }
 .editor-fields-title { font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
 .editor-fields-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .editor-fields-foot { margin-top: 6px; text-align: right; }
+
+/* Layout tokens (layouthelp.ts): chips that explain on hover/hold and insert on click; the ⓘ dialog. */
+.tok-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tok-chip { border: 1px solid var(--border); border-radius: 6px; background: var(--surface3); color: var(--text); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 6px; cursor: pointer; }
+.tok-chip:hover, .tok-chip:focus-visible { border-color: var(--accent); color: var(--text); }
+.tok-chip.tok-help { font-family: inherit; font-size: 12px; padding: 1px 7px; cursor: help; color: var(--accent); border-color: var(--accent); background: transparent; }
+.tok-desc { min-height: 1.5em; }
+.modal-card.modal-layout-help { width: 720px; max-height: 88vh; overflow: auto; }
+.lh-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.lh-table td { padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: top; }
+.lh-table .lh-eg { color: var(--text-muted); white-space: nowrap; }
+.lh-examples code { font-size: 12px; word-break: break-all; }
+.lh-examples td:last-child { width: 1%; }
