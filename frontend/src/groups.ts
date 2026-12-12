@@ -11,7 +11,7 @@ const LAYOUT_HINT = '{album_artist_the}/{album_the}/{track_number:02d} {title}'
 
 function layoutAttr(layout: string): string {
   return `<div class="group-attr" data-attr="layout">
-    <div class="group-attr-h">Layout <span class="ma-dim">overrides the library and default layouts for these tracks</span>
+    <div class="group-attr-h">Layout <button type="button" class="tok-chip tok-help" data-layout-help title="Layout help: tokens and examples" aria-label="Layout help">ⓘ</button> <span class="ma-dim">overrides the library and default layouts for these tracks</span>
       <button type="button" class="btn btn-ghost btn-sm btn-icon" data-attr-remove title="Remove: the library's or default layout applies">✕</button></div>
     <input type="text" spellcheck="false" data-layout value="${esc(layout)}" placeholder="${esc(LAYOUT_HINT)}" />
   </div>`
