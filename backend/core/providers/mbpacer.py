@@ -12,6 +12,7 @@ replaces both.
 """
 from __future__ import annotations
 
+import errno
 import logging
 import random
 import socket
@@ -71,6 +72,10 @@ def _retry_after(exc) -> float | None:
         return None
 
 
+def _reset(err) -> bool:
+    return isinstance(err, ConnectionResetError) or getattr(err, "errno", None) == errno.ECONNRESET
+
+
 def read(opener, req, body=None, **_ignored) -> bytes:
     """musicbrainzngs's _safe_read, paced: the same errors raised, retries spaced by PACER."""
     last = None
@@ -95,9 +100,17 @@ def read(opener, req, body=None, **_ignored) -> bytes:
             PACER.busy()
             last = exc
         except _mb.compat.URLError as exc:
-            raise musicbrainzngs.NetworkError(cause=exc)
+            # A reset connection is MusicBrainz shedding load, like a 503: back off and retry.
+            if not _reset(exc.reason):
+                raise musicbrainzngs.NetworkError(cause=exc)
+            gap = PACER.busy()
+            logger.info("MusicBrainz reset the connection: next request in %.0fs", gap)
+            last = exc
         except OSError as exc:
-            raise musicbrainzngs.NetworkError(cause=exc)
+            if not _reset(exc):
+                raise musicbrainzngs.NetworkError(cause=exc)
+            PACER.busy()
+            last = exc
     raise musicbrainzngs.NetworkError(f"MusicBrainz unavailable after {ATTEMPTS} tries", last)
 
 
