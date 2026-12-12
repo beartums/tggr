@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Move: files already at the destination.** Move to layout and Move to
+  library list them under *Already there* with a choice: **Leave all** (as
+  before: they stay put), **Replace all** (what's there goes to the trash,
+  these move in) or **Remove left-overs** (what's there stays, these copies go
+  to the trash). The trashing happens when you press OK, even with staging on,
+  and is undoable from History.
+
 - **`{multi_disc}` on a move counts the folder a file lands in.** Moving CD 2
   into the folder that holds CD 1 planned names without the disc number (CD 2's
   own folder held one disc), so they collided with CD 1's and were left behind

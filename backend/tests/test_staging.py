@@ -551,6 +551,47 @@ def test_moving_cd2_beside_cd1_counts_the_discs_where_it_lands(client, lib):
     assert [m["to"] for m in res["moves"]] == [str(home / "2-06 Song.mp3")]
 
 
+def _clash(lib):
+    """Song.mp3 already filed; a loose copy whose layout path is the same file."""
+    _layout_only = lib / "Shared" / "Set"
+    there = _mp3(_layout_only / "06 Song.mp3")
+    there_id = _insert(there, title="Song", album="Set", track_number="6", disc_number="1")
+    src = _mp3(lib / "Shared" / "loose" / "Song.mp3")
+    tid = _insert(src, title="Song", album="Set", track_number="6", disc_number="1")
+    return there, there_id, src, tid
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("on_clash", ["leave", "replace", "remove"])
+def test_a_file_already_at_the_destination(client, lib, on_clash):
+    _layout(client, lib, "{album}/{track_number:02d} {title}")
+    client.patch("/api/config", json={"stage_changes": False})
+    there, there_id, src, tid = _clash(lib)
+    pre = client.post("/api/tags/reorganize", json={"track_ids": [tid], "preview": True}).json()
+    assert pre["moves"] == [] and pre["errors"] == []
+    assert [(c["id"], c["to"]) for c in pre["clashes"]] == [(tid, str(there))]
+    res = client.post("/api/tags/reorganize", json={"track_ids": [tid], "on_clash": on_clash}).json()
+    ids = {t["id"] for t in client.get("/api/library/tracks").json()["tracks"]}
+    if on_clash == "leave":
+        assert res["errors"][0]["error"] == "destination already exists"
+        assert src.exists() and there.exists() and ids == {there_id, tid}
+    elif on_clash == "replace":
+        assert res["moved"] == 1 and res["trashed"] == 1
+        assert not src.exists() and there.exists() and ids == {tid}     # ours took its place
+    else:
+        assert res["trashed"] == 1 and res["moved"] == 0
+        assert not src.exists() and there.exists() and ids == {there_id}
+    if on_clash != "leave":                                # the trashed file comes back with undo
+        gone = there if on_clash == "replace" else src
+        trashed = next(c for c in client.get("/api/library/history").json() if c["kind"] == "delete_files")
+        if on_clash == "replace":                          # ours has to move out of the way first
+            moved = next(c for c in client.get("/api/library/history").json() if c["id"] != trashed["id"]
+                         and c["kind"] != "delete_files")
+            client.post(f"/api/library/history/{moved['id']}/undo")
+        client.post(f"/api/library/history/{trashed['id']}/undo")
+        assert gone.exists()
+
+
 def test_layouts_are_listed_per_library_and_validated(client, lib):
     _layout(client, lib, "{album}/{title}")
     libs = {l["name"]: (l["layout"], l["template"]) for l in client.get("/api/config/libraries").json()}
