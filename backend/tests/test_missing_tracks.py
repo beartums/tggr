@@ -115,6 +115,9 @@ class _Opener:
         code = self.codes.pop(0)
         if code == 200:
             return io.BytesIO(b"<ok/>")
+        if code == "reset":
+            from urllib.error import URLError
+            raise URLError(ConnectionResetError(104, "Connection reset by peer"))
         raise HTTPError("http://mb", code, "busy", {"Retry-After": "0"} if code == 503 else {}, None)
 
 
@@ -132,6 +135,11 @@ def test_503s_back_off_then_recover(pacer):
     for _ in range(30):
         pacer.ok()
     assert pacer.gap == mbpacer.FLOOR and pacer.busy_streak == 0
+
+
+def test_connection_reset_backs_off_and_retries(pacer):
+    assert mbpacer.read(_Opener(["reset", "reset", 200]), None) == b"<ok/>"
+    assert pacer.gap > mbpacer.FLOOR
 
 
 def test_gap_is_capped_and_retry_after_wins(pacer):
