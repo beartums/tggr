@@ -117,6 +117,7 @@ const lyricsSearchBtn = document.getElementById('lyrics-search-btn') as HTMLButt
 const selectionCount = document.getElementById('selection-count')!
 const searchEl       = document.getElementById('search') as HTMLInputElement
 const searchModeBtns = [...document.querySelectorAll<HTMLButtonElement>('[data-qmode]')]
+const searchRootBtn = document.getElementById('search-root') as HTMLButtonElement
 const scanBtn        = document.getElementById('scan-btn') as HTMLButtonElement
 const scanStatusEl   = document.getElementById('scan-status')!
 const colPickerBtn   = document.getElementById('col-picker-btn')!
@@ -3581,8 +3582,15 @@ async function inferFromFilename() {
 
 // ─── Export current view as M3U ─────────────────────────────────────────────────
 
+/** The view's tracks; a search looks only in them unless ⌂ (search the whole library) is on. */
 function currentViewParams(): Record<string, string | number> {
-  if (state.query) return state.queryMode ? { q: state.query, q_mode: state.queryMode } : { q: state.query }
+  if (!state.query) return scopeParams()
+  const q: Record<string, string | number> = state.queryMode ? { q: state.query, q_mode: state.queryMode } : { q: state.query }
+  return state.searchRoot ? q : { ...scopeParams(), ...q }
+}
+
+/** What the sidebar picked: a folder, group, Quality check or tag path. */
+function scopeParams(): Record<string, string | number> {
   if (state.sidebarMode === 'files') {
     return state.selectedDirectory !== null ? { directory: state.selectedDirectory } : {}
   }
@@ -4419,15 +4427,25 @@ function setSearchInvalid(msg: string) {
 
 function renderSearchMode() {
   for (const b of searchModeBtns) b.setAttribute('aria-pressed', String(b.dataset.qmode === state.queryMode))
-  searchEl.placeholder = { '': 'Search tracks…', glob: 'Glob: love*, *[Ll]ive*', regex: 'Regex: ^\\d+ |live$' }[state.queryMode]
+  searchRootBtn.setAttribute('aria-pressed', String(state.searchRoot))
+  searchEl.placeholder = { '': state.searchRoot ? 'Search all tracks…' : 'Search this view…', glob: 'Glob: love*, *[Ll]ive*', regex: 'Regex: ^\\d+ |live$' }[state.queryMode]
   if (state.queryMode !== 'regex') setSearchInvalid('')
 }
 
 try {
   const m = localStorage.getItem('tggr.queryMode')
   if (m === 'glob' || m === 'regex') state.queryMode = m
+  state.searchRoot = localStorage.getItem('tggr.searchRoot') === '1'
 } catch { /* storage blocked */ }
 renderSearchMode()
+
+searchRootBtn.addEventListener('click', () => {
+  state.searchRoot = !state.searchRoot
+  try { localStorage.setItem('tggr.searchRoot', state.searchRoot ? '1' : '0') } catch { /* storage blocked */ }
+  renderSearchMode()
+  searchEl.focus()
+  if (state.query) debouncedSearch()
+})
 
 // Glob, regex, or neither (click the pressed one again).
 for (const b of searchModeBtns) b.addEventListener('click', () => {
@@ -5351,6 +5369,7 @@ function updateStatusBar() {
   } else {
     where.push('All tracks')
   }
+  if (state.query && state.searchRoot) where.splice(0, where.length, 'All tracks')
   if (state.query) where.push(state.queryMode === 'regex' ? `/${state.query}/` : state.queryMode === 'glob' ? `glob “${state.query}”` : `“${state.query}”`)
   statusWhere.textContent = where.join(' › ')
   statusWhere.title = statusWhere.textContent
@@ -5393,6 +5412,7 @@ async function goHome() {
 
 interface View {
   mode: State['sidebarMode']; view: State['viewMode']; offset: number; q: string; qm: State['queryMode']
+  qr?: boolean            // the search looks in the whole library (⌂)
   path: TagStep[]; dir: string | null; issue: string | null
   group?: string | null   // the Groups tab's group
   f?: string              // the filter bar (filterbar.ts filtersKey); none when missing
@@ -5408,6 +5428,7 @@ function currentView(): View {
   const m = state.sidebarMode
   return {
     mode: m, view: state.viewMode, offset: state.offset, q: state.query, qm: state.query ? state.queryMode : '',
+    ...(state.query && state.searchRoot ? { qr: true } : {}),
     path: m === 'tags' ? state.tagPath : [],
     dir: m === 'files' ? state.selectedDirectory : null, issue: m === 'quality' ? state.selectedIssue : null,
     ...(m === 'groups' && state.selectedGroup ? { group: state.selectedGroup } : {}),
@@ -5476,6 +5497,7 @@ function viewHash(v: View): string {
   if (v.offset) p.set('row', String(v.offset + 1))
   if (v.q) p.set('q', v.q)
   if (v.q && v.qm) p.set('qm', v.qm)
+  if (v.q && v.qr) p.set('qr', '1')
   if (v.path.length) p.set('path', pathKey(v.path))
   if (v.dir) p.set('dir', v.dir)
   if (v.issue) p.set('issue', v.issue)
@@ -5510,6 +5532,7 @@ function parseHash(): View | null {
     mode, view: p.get('view') === 'albums' ? 'albums' : 'list',
     offset: hashOffset(p), q: p.get('q') ?? '',
     qm: p.get('qm') === 'glob' || p.get('qm') === 'regex' ? p.get('qm') as State['queryMode'] : '',
+    qr: p.get('qr') === '1',
     path: hashPath(p), dir: p.get('dir'), issue: p.get('issue'), group: p.get('group'), f: p.get('f') ?? '',
   }
 }
@@ -5565,7 +5588,7 @@ async function restoreView(v: View) {
   try {
     state.sidebarMode = v.mode; state.viewMode = v.view; state.offset = v.offset
     state.query = v.q; searchEl.value = v.q
-    if (v.q) { state.queryMode = v.qm; renderSearchMode() }
+    if (v.q) { state.queryMode = v.qm; state.searchRoot = !!v.qr; renderSearchMode() }
     state.tagPath = v.path
     state.selectedDirectory = v.dir; state.selectedIssue = v.issue; state.selectedGroup = v.group ?? null
     setFiltersFromKey(v.f ?? '')

@@ -151,6 +151,7 @@ export interface State {
   selectedIds:       Set<number>
   query:             string
   queryMode:         '' | 'glob' | 'regex'   // '' = plain word search
+  searchRoot:        boolean                 // search the whole library, not just the view
   // scan
   scanJob:           ScanJob | null
   scanPollTimer:     ReturnType<typeof setInterval> | null
@@ -201,6 +202,7 @@ export const state: State = {
   selectedIds:       new Set(),
   query:             '',
   queryMode:         '',
+  searchRoot:        false,
   scanJob:           null,
   scanPollTimer:     null,
   visibleCols:       loadColPrefs(),
