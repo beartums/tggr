@@ -9,6 +9,7 @@ export const APP_HTML = `
       <input id="search" class="search-input" type="search" placeholder="Search tracks…" aria-label="Search tracks" autocomplete="off" />
       <button type="button" class="search-mode" data-qmode="glob" aria-pressed="false" title="Glob: * any text, ? one character, [abc] one of; matches a whole tag (love* = starts with love); which tags: Settings → Search. Click again for plain search">*</button>
       <button type="button" class="search-mode" data-qmode="regex" aria-pressed="false" title="Regex: matches anywhere in a tag, ignoring case; which tags: Settings → Search. Click again for plain search">.*</button>
+      <button type="button" class="search-mode" id="search-root" aria-pressed="false" title="Search the whole library. Off: the search looks only in what you're viewing (the tag, folder, group or Quality check picked in the sidebar)">⌂</button>
     </div>
     <div class="topbar-actions">
       <button id="scan-status" class="scan-status" type="button" title="Scan progress — click for details" hidden></button>
