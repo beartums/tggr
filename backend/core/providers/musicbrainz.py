@@ -338,18 +338,34 @@ def release_genre(rel: dict) -> str | None:
             except Exception:
                 names = []
         rel["genre"] = join_values(names) or None
+        if rel.get("mb_album_id"):
+            _keep(rel["mb_album_id"], rel)       # the artist's genres too: not asked again
     return rel["genre"]
 
 
-def get_release(mb_album_id: str, strict: bool = False) -> dict | None:
+def get_release(mb_album_id: str, strict: bool = False, fresh: bool = False) -> dict | None:
     """
     One release with every track (cached: the match and the apply both need
-    it), kept in core/mbreleases.py for missing tracks. None when MusicBrainz
-    has no such release, or (unless `strict`, which raises) can't be reached.
+    it), kept in core/mbreleases.py for missing tracks -- and read back from
+    there for REFRESH_DAYS, so ranking a search's candidates asks MusicBrainz
+    only for releases tggr hasn't seen. None when MusicBrainz has no such
+    release, or (unless `strict`, which raises) can't be reached. `strict`
+    is the refresh job: it always asks MusicBrainz, as does `fresh` (a release
+    just added or edited there).
     """
     hit = _RELEASE_CACHE.get(mb_album_id)
-    if hit and time.time() - hit[0] < _RELEASE_TTL:
+    if hit and time.time() - hit[0] < _RELEASE_TTL and not fresh:
         return hit[1]
+    if not (strict or fresh):
+        try:
+            from core import mbreleases
+            got = mbreleases.kept(mb_album_id)
+        except Exception:
+            logging.getLogger("tggr.musicbrainz").exception("reading kept release %s", mb_album_id)
+            got = None
+        if got:
+            _RELEASE_CACHE[mb_album_id] = (time.time(), got)
+            return got
     try:
         resp = _with_retry(musicbrainzngs.get_release_by_id, mb_album_id,
                            includes=["recordings", "artist-credits", "release-groups", "media", "tags",
