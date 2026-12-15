@@ -292,7 +292,7 @@ async def _pinned(req: "AlbumSearch", tracks: list[dict]) -> list[dict]:
     """
     out: list[dict] = []
     if req.release and _UUID_RE.match(req.release):
-        rel = await asyncio.to_thread(mbp.get_release, req.release)
+        rel = await asyncio.to_thread(mbp.get_release, req.release, False, True)   # just added or edited there
         if rel:
             out.append({"mb_album_id": req.release, "album": rel["album"], "artist": rel["album_artist"],
                         "date": rel["date"], "country": rel["country"], "formats": [], "discs": rel["discs"],

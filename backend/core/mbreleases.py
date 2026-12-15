@@ -62,14 +62,26 @@ def store(mb_album_id: str, rel: dict | None) -> None:
         tracks = [[t["disc"], t["position"], t.get("title"), t.get("duration")]
                   for t in rel["tracks"] if t["disc"] in audio]
         per_disc = Counter(t[0] for t in tracks)
-        conn.execute("INSERT INTO mb_releases (id, status, at, title, tracklist) VALUES (?, 'ok', ?, ?, ?) "
+        conn.execute("INSERT INTO mb_releases (id, status, at, title, tracklist, release) VALUES (?, 'ok', ?, ?, ?, ?) "
                      "ON CONFLICT(id) DO UPDATE SET status = 'ok', at = excluded.at, title = excluded.title,"
-                     " tracklist = excluded.tracklist", (mb_album_id, now, rel.get("album"), json.dumps(tracks)))
+                     " tracklist = excluded.tracklist, release = excluded.release",
+                     (mb_album_id, now, rel.get("album"), json.dumps(tracks), json.dumps(rel)))
         conn.execute("DELETE FROM mb_release_discs WHERE release_id = ?", (mb_album_id,))
         conn.executemany("INSERT INTO mb_release_discs (release_id, disc, tracks) VALUES (?, ?, ?)",
                          [(mb_album_id, d, n) for d, n in sorted(per_disc.items())])
         # The duplicate albums dialog's count (api/library.py release_sizes).
         conn.execute("INSERT OR REPLACE INTO mb_release_sizes VALUES (?, ?, ?)", (mb_album_id, len(tracks), now))
+
+
+def kept(mb_album_id: str) -> dict | None:
+    """The release as last fetched, if it's within REFRESH_DAYS (None: ask MusicBrainz)."""
+    with db() as conn:
+        row = conn.execute("SELECT release FROM mb_releases WHERE id = ? AND status = 'ok' AND at >= ?"
+                           " AND release IS NOT NULL", (mb_album_id, time.time() - REFRESH_DAYS * 86400)).fetchone()
+    try:
+        return json.loads(row[0]) if row else None
+    except ValueError:
+        return None
 
 
 def targets(conn) -> list[str]:

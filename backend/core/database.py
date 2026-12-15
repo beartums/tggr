@@ -104,6 +104,11 @@ def _migrate(conn) -> None:
     for col in ("aurral_id", "title", "artist", "album", "path"):
         if col not in have:
             conn.execute(f"ALTER TABLE aurral_unmonitored ADD COLUMN {col} TEXT")
+    # The whole release as musicbrainz.get_release returns it (JSON), so a match
+    # or a search's ranking reads it here instead of asking MusicBrainz again.
+    have = {r[1] for r in conn.execute("PRAGMA table_info(mb_releases)")}
+    if have and "release" not in have:
+        conn.execute("ALTER TABLE mb_releases ADD COLUMN release TEXT")
     # The cover image in each album folder (core/covers.py), found at scan time.
     conn.execute("CREATE TABLE IF NOT EXISTS folder_covers (directory TEXT PRIMARY KEY, name TEXT NOT NULL,"
                  " width INTEGER, height INTEGER, bytes INTEGER)")
