@@ -45,6 +45,32 @@ def num_of(v) -> int | None:
     return int(first) if first.isdigit() and int(first) > 0 else None
 
 
+def placed(counts: dict[int, int], tracks: list) -> list[tuple[int, int | None]]:
+    """
+    Each track's (disc, number) on its release. A box set numbered straight
+    through (1..119 across the release's 5 discs) is mapped onto those discs,
+    so track 27 becomes disc 2 track 1. The discs may be tagged (each must
+    then agree) or not (every file on "disc 1").
+    """
+    out = [(disc_of(t["disc_number"]), num_of(t["track_number"])) for t in tracks]
+    nums = [(d, n) for d, n in out if n]
+    if len(counts) < 2 or not nums or all(n <= counts.get(d, 0) for d, n in nums) \
+            or max(n for _, n in nums) > sum(counts.values()):
+        return out
+    starts, at = [], 0
+    for disc in sorted(counts):
+        starts.append((at, disc))
+        at += counts[disc]
+
+    def where(n):
+        off, disc = max(s for s in starts if s[0] < n)
+        return disc, n - off
+    mapped = [where(n) if n else (d, None) for d, n in out]
+    if len({d for d, _ in out}) > 1 and any(n and m[0] != d for (d, n), m in zip(out, mapped)):
+        return out
+    return mapped
+
+
 # ── Storing ───────────────────────────────────────────────────────────────────
 
 def store(mb_album_id: str, rel: dict | None) -> None:
@@ -123,13 +149,8 @@ def compute(conn, keys: set[tuple[str, str]] | None = None) -> dict[tuple[str, s
         " WHERE directory || char(0) || COALESCE(album, '') IN (SELECT directory || char(0) || COALESCE(album, '')"
         "   FROM tracks WHERE COALESCE(mb_album_id, '') != '')").fetchall()
     albums: dict[tuple[str, str], list] = {}
-    held: dict[str, set[int]] = {}           # release -> discs some folder holds
     for r in rows:
         albums.setdefault((r["directory"], r["a"]), []).append(r)
-        if r["mb_album_id"]:
-            held.setdefault(r["mb_album_id"], set()).add(disc_of(r["disc_number"]))
-    if keys is not None:
-        albums = {k: v for k, v in albums.items() if k in keys}
     rels = {}
     want = {Counter(t["mb_album_id"] for t in ts if t["mb_album_id"]).most_common(1)[0][0] for ts in albums.values()}
     for i in range(0, len(want), 500):
@@ -137,6 +158,14 @@ def compute(conn, keys: set[tuple[str, str]] | None = None) -> dict[tuple[str, s
         for r in conn.execute(f"SELECT id, tracklist FROM mb_releases WHERE status = 'ok' AND id IN"
                               f" ({','.join('?' * len(chunk))})", chunk):
             rels[r["id"]] = json.loads(r["tracklist"] or "[]")
+    held: dict[str, set[int]] = {}           # release -> discs some folder holds
+    for ts in albums.values():
+        for rid in {t["mb_album_id"] for t in ts if t["mb_album_id"]}:
+            mine = [t for t in ts if t["mb_album_id"] == rid]
+            counts = Counter(t[0] for t in rels.get(rid, []))
+            held.setdefault(rid, set()).update(d for d, _ in placed(counts, mine))
+    if keys is not None:
+        albums = {k: v for k, v in albums.items() if k in keys}
     out = {}
     for key, ts in albums.items():
         rid = Counter(t["mb_album_id"] for t in ts if t["mb_album_id"]).most_common(1)[0][0]
@@ -155,8 +184,7 @@ def gap(tracklist: list, tracks: list, held_anywhere: set[int]) -> dict | None:
         by_disc.setdefault(d, []).append((pos, title, dur))
     have: dict[int, set[int]] = {}
     unnumbered: Counter = Counter()
-    for t in tracks:
-        d, n = disc_of(t["disc_number"]), num_of(t["track_number"])
+    for d, n in placed({k: len(v) for k, v in by_disc.items()}, tracks):
         if n is None:
             unnumbered[d] += 1
         else:
@@ -193,7 +221,7 @@ def expected(conn, keys: set[tuple[str, str]]) -> dict[tuple[str, str], int]:
     if not keys:
         return out
     rows = conn.execute(
-        "SELECT directory, COALESCE(album, '') AS a, mb_album_id, disc_number FROM tracks"
+        "SELECT directory, COALESCE(album, '') AS a, mb_album_id, disc_number, track_number FROM tracks"
         " WHERE COALESCE(mb_album_id, '') != '' AND directory IN (SELECT value FROM json_each(?))",
         [json.dumps(sorted({d for d, _ in keys}))]).fetchall()
     per: dict[tuple[str, str], list] = {}
@@ -214,7 +242,7 @@ def expected(conn, keys: set[tuple[str, str]]) -> dict[tuple[str, str], int]:
         if k in _gaps:
             out[k] = _gaps[k]["expected"]
         else:   # not short: the discs it holds
-            out[k] = sum(discs[rid].get(d, 0) for d in {disc_of(t["disc_number"]) for t in ts}) or None
+            out[k] = sum(discs[rid].get(d, 0) for d in {d for d, _ in placed(discs[rid], ts)}) or None
     return {k: v for k, v in out.items() if v}
 
 
