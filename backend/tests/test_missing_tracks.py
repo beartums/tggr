@@ -118,6 +118,10 @@ class _Opener:
         if code == "reset":
             from urllib.error import URLError
             raise URLError(ConnectionResetError(104, "Connection reset by peer"))
+        if code in ("busy", "limit"):
+            msg = {"busy": b'{"error": "The MusicBrainz web server is currently busy. Please try again later."}',
+                   "limit": b'{"error": "Your requests are exceeding the allowable rate limit."}'}[code]
+            raise HTTPError("http://mb", 503, "Service Unavailable", {}, io.BytesIO(msg))
         raise HTTPError("http://mb", code, "busy", {"Retry-After": "0"} if code == 503 else {}, None)
 
 
@@ -130,11 +134,43 @@ def pacer(monkeypatch):
 
 
 def test_503s_back_off_then_recover(pacer):
+    # A 503 without MusicBrainz's "busy" message: maybe our rate, so it backs off.
     assert mbpacer.read(_Opener([503, 503, 200]), None) == b"<ok/>"
     assert pacer.gap == pytest.approx(4.0 * mbpacer.DOWN)      # 1 -> 2 -> 4, then one success
     for _ in range(30):
         pacer.ok()
     assert pacer.gap == mbpacer.FLOOR and pacer.busy_streak == 0
+
+
+def test_busy_for_everyone_is_retried_at_the_normal_pace(pacer):
+    assert mbpacer.read(_Opener(["busy", "busy", 200]), None) == b"<ok/>"
+    assert pacer.gap == mbpacer.FLOOR
+
+
+def test_busy_streak_past_free_backs_off(pacer):
+    for _ in range(mbpacer.FREE_BUSY):
+        pacer.busy(ours=False)
+    assert pacer.gap == mbpacer.FLOOR
+    pacer.busy(ours=False)
+    assert pacer.gap == mbpacer.FLOOR * mbpacer.UP
+
+
+def test_our_rate_limit_backs_off_at_once(pacer):
+    assert mbpacer.read(_Opener(["limit", 200]), None) == b"<ok/>"
+    assert pacer.gap == mbpacer.FLOOR          # 2 s after the refusal, halved by the success
+    p = mbpacer.Pacer()
+    assert p.busy(ours=True) == 2.0
+
+
+def test_a_third_refused_at_random_stays_near_the_floor(pacer):
+    import random as r
+    rng = r.Random(1)
+    for _ in range(2000):
+        if rng.random() < 0.33:
+            pacer.busy(ours=False)
+        else:
+            pacer.ok()
+    assert pacer.gap < 3.0          # was pinned at CEIL (60 s) under the old backoff
 
 
 def test_connection_reset_backs_off_and_retries(pacer):
