@@ -61,6 +61,40 @@ def test_folder_per_disc_is_not_short_but_an_unheld_disc_is(client):
     assert g[("/m/A/CD2", "A")]["missing_count"] == 2
 
 
+def test_box_set_numbered_straight_through(client):
+    # Disc "1/3" on every file, tracks 1..7: release discs of 3, 2 and 2.
+    mbreleases.store(R1, _rel({1: 3, 2: 2, 3: 2}))
+    for n in (1, 2, 3, 4, 5, 6, 7):
+        _track("/m/A", n, "1/3")
+    assert ("/m/A", "A") not in _gaps()
+    with db() as conn:
+        assert mbreleases.expected(conn, {("/m/A", "A")}) == {("/m/A", "A"): 7}
+
+
+def test_box_set_numbered_straight_through_lists_the_right_gap(client):
+    mbreleases.store(R1, _rel({1: 3, 2: 2, 3: 2}))
+    for n in (1, 2, 3, 4, 6, 7):
+        _track("/m/A", n, "1")
+    g = _gaps()[("/m/A", "A")]
+    assert g["missing_count"] == 1 and [(m["disc"], m["position"]) for m in g["missing"]] == [(2, 2)]
+
+
+def test_box_set_with_discs_tagged_but_numbers_running_on(client):
+    mbreleases.store(R1, _rel({1: 3, 2: 2, 3: 2}))
+    for d, n in ((1, 1), (1, 2), (1, 3), (2, 4), (2, 5), (3, 6), (3, 7)):
+        _track("/m/A", n, f"{d}/3")
+    assert ("/m/A", "A") not in _gaps()
+
+
+def test_numbers_past_a_disc_that_disagree_with_its_tag_are_left_alone(client):
+    # A bonus track 3 tagged disc 1 would run on into disc 2: not a straight-through set.
+    mbreleases.store(R1, _rel({1: 2, 2: 3}))
+    for d, n in ((1, 1), (1, 2), (1, 3), (2, 1)):
+        _track("/m/A", n, str(d))
+    g = _gaps()[("/m/A", "A")]
+    assert [(m["disc"], m["position"]) for m in g["missing"]] == [(2, 2), (2, 3)]
+
+
 def test_video_media_never_count(client):
     mbreleases.store(R1, _rel({1: 2, 2: 4}, {2: "DVD-Video"}))
     _track("/m/A", 1, "1"); _track("/m/A", 2, "1")
