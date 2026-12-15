@@ -666,6 +666,41 @@ def standardize_separators(req: Standardize):
             staging.stage_edit(conn, row, {req.field: new}, step)
         res = _finish(conn, step, [r["id"] for r, _ in todo])
     return {"tracks": len(todo), "changes": listed, **res, "errors": res.get("errors", [])}
+class BoxNumbers(BaseModel):
+    track_ids: Optional[list[int]] = None   # None = the whole library
+    skip: list[list[str]] = []              # [directory, album] opted out in the preview
+    preview: bool = True
+
+
+@router.post("/box-numbers")
+def box_numbers(req: BoxNumbers):
+    """
+    Box sets numbered straight through (1..119 over 5 discs): each track's
+    disc and number as its MusicBrainz release has them ("2/5", "1/23").
+    Preview lists the albums; otherwise stages one step.
+    """
+    from core import mbreleases
+    with db() as conn:
+        rows = (_rows(conn, req.track_ids) if req.track_ids is not None
+                else conn.execute("SELECT * FROM tracks WHERE COALESCE(mb_album_id, '') != ''").fetchall())
+        entries = staging.load(conn, [r["id"] for r in rows])
+        eff = [staging.effective(r, entries.get(r["id"])) for r in rows]
+        albums = mbreleases.straight_through(conn, eff)
+        if req.preview:
+            return {"albums": albums}
+        skip = {tuple(k) for k in req.skip}
+        by_id = {r["id"]: r for r in rows}
+        todo = [(by_id[t["id"]], t) for a in albums if (a["directory"], a["album"]) not in skip for t in a["tracks"]]
+        if not todo:
+            return {"albums": albums, "tracks": 0, "staged": load_settings().stage_changes, "errors": []}
+        n_albums = len({(r["directory"], r["album"]) for r, _ in todo})
+        step = staging.Step(conn, f"Disc and track numbers from MusicBrainz on {len(todo)} tracks ({n_albums} albums)")
+        for row, t in todo:
+            staging.stage_edit(conn, row, {"disc_number": t["new_disc"], "track_number": t["new_track"]}, step)
+        res = _finish(conn, step, [r["id"] for r, _ in todo])
+    return {"albums": albums, "tracks": len(todo), **res, "errors": res.get("errors", [])}
+
+
 class NameParse(BaseModel):
     track_ids: list[int]
     pattern: str

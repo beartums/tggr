@@ -205,6 +205,48 @@ def gap(tracklist: list, tracks: list, held_anywhere: set[int]) -> dict | None:
             "discs": len(by_disc)}
 
 
+def straight_through(conn, rows: list) -> list[dict]:
+    """
+    Albums among these track rows numbered straight through their release's
+    discs (placed() maps them), with each track's disc and number as the
+    release has them: [{directory, album, release, tracks: [{id, filename,
+    disc_number, track_number, new_disc, new_track}]}]. Rows need
+    directory, album, mb_album_id, disc_number, track_number, id, filename.
+    """
+    albums: dict[tuple[str, str], list] = {}
+    for r in rows:
+        if r["mb_album_id"]:
+            albums.setdefault((r["directory"], r["album"] or ""), []).append(r)
+    rids = {r["mb_album_id"] for ts in albums.values() for r in ts}
+    counts: dict[str, Counter] = {}
+    for i in range(0, len(rids), 500):
+        chunk = list(rids)[i:i + 500]
+        for r in conn.execute(f"SELECT id, tracklist FROM mb_releases WHERE status = 'ok' AND id IN"
+                              f" ({','.join('?' * len(chunk))})", chunk):
+            counts[r["id"]] = Counter(t[0] for t in json.loads(r["tracklist"] or "[]"))
+    out = []
+    for (directory, album), ts in sorted(albums.items()):
+        rid = Counter(t["mb_album_id"] for t in ts).most_common(1)[0][0]
+        if rid not in counts:
+            continue
+        mine = [t for t in ts if t["mb_album_id"] == rid]
+        was = [(disc_of(t["disc_number"]), num_of(t["track_number"])) for t in mine]
+        now = placed(counts[rid], mine)
+        if now == was:
+            continue
+        nd = len(counts[rid])
+        tracks = [{"id": t["id"], "filename": t["filename"],
+                   "disc_number": t["disc_number"] or "", "track_number": t["track_number"] or "",
+                   "new_disc": f"{d}/{nd}", "new_track": f"{n}/{counts[rid][d]}"}
+                  for t, (d, n) in zip(mine, now) if n]
+        tracks = [t for t in tracks if (t["new_disc"], t["new_track"]) != (t["disc_number"], t["track_number"])]
+        if tracks:
+            out.append({"directory": directory, "album": album, "release": rid,
+                        "tracks": sorted(tracks, key=lambda t: (int(t["new_disc"].split("/")[0]),
+                                                                int(t["new_track"].split("/")[0])))})
+    return out
+
+
 def album_short(directory: str, album: str | None) -> int:
     """SQL: 1 when this folder + album lacks tracks its release has (refresh() first)."""
     return 1 if (directory, album or "") in _gaps else 0

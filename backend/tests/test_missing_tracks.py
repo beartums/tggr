@@ -234,3 +234,37 @@ def test_uncaught_attribute_noise_is_dropped():
     mk = lambda m: logging.LogRecord("musicbrainzngs", logging.INFO, "", 0, m, None, None)  # noqa: E731
     assert not f.filter(mk("in <ws2:artist>, uncaught attribute type-id"))
     assert f.filter(mk("HTTP error 503"))
+
+
+def _ids(directory):
+    with db() as conn:
+        return {r["track_number"]: r["id"] for r in conn.execute(
+            "SELECT id, track_number FROM tracks WHERE directory = ?", (directory,))}
+
+
+def test_box_numbers_preview_then_stage(client):
+    mbreleases.store(R1, _rel({1: 3, 2: 2}))
+    for d, n in ((1, 1), (1, 2), (1, 3), (2, 4), (2, 5)):
+        _track("/m/Box", n, f"{d}/2")
+    _track("/m/Fine", 1, "1"); _track("/m/Fine", 2, "1")
+    albums = client.post("/api/tags/box-numbers", json={}).json()["albums"]
+    assert [a["directory"] for a in albums] == ["/m/Box"]
+    box = albums[0]
+    # Disc 1 changes too: its numbers gain totals.
+    assert [(t["track_number"], t["new_disc"], t["new_track"]) for t in box["tracks"]] == [
+        ("1", "1/2", "1/3"), ("2", "1/2", "2/3"), ("3", "1/2", "3/3"), ("4", "2/2", "1/2"), ("5", "2/2", "2/2")]
+    ids = _ids("/m/Box")
+    assert client.get(f"/api/library/track/{ids['4']}").json()["staged"] is None
+    res = client.post("/api/tags/box-numbers", json={"preview": False}).json()
+    assert res["tracks"] == 5 and res["staged"] is True
+    assert client.get(f"/api/library/track/{ids['5']}").json()["staged"]["tags"] == \
+        {"track_number": "2/2"}     # disc 2/2 was already right
+    # Staged values count: nothing left to renumber.
+    assert client.post("/api/tags/box-numbers", json={}).json()["albums"] == []
+
+
+def test_box_numbers_skips_albums_left_out(client):
+    mbreleases.store(R1, _rel({1: 1, 2: 1}))
+    _track("/m/Box", 1, "1"); _track("/m/Box", 2, "1")
+    res = client.post("/api/tags/box-numbers", json={"preview": False, "skip": [["/m/Box", "A"]]}).json()
+    assert res["tracks"] == 0 and len(res["albums"]) == 1
