@@ -643,6 +643,11 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 }
 
 // Library
+export type BoxAlbum = {
+  directory: string; album: string; release: string
+  tracks: { id: number; filename: string; disc_number: string; track_number: string; new_disc: string; new_track: string }[]
+}
+
 export const api = {
   backup: {
     /** The backup zip (with this browser's interface preferences). */
@@ -758,6 +763,8 @@ export const api = {
     standardize: (body: { field: string; track_ids: number[] | null; separators: string[]; keep: string[]; preview: boolean }) =>
       request<EditResult & { tracks: number; changes: { old: string; new: string; tracks: number }[] }>(
         'POST', '/api/tags/standardize', body),
+    boxNumbers: (body: { track_ids: number[] | null; skip: string[][]; preview: boolean }) =>
+      request<EditResult & { albums: BoxAlbum[]; tracks: number }>('POST', '/api/tags/box-numbers', body),
     parsePreview: (trackIds: number[], pattern: string) =>
       request<{ total: number; matched: number; changing: number;
                 items: { id: number; path: string; matched: boolean; tags: Record<string, string>; changes: Record<string, string> }[] }>(

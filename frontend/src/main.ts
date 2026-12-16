@@ -15,6 +15,7 @@ import { ValueChips } from './chips'
 import { muteErrorToasts, wireMessageLog, setLinkHandler } from './toast'
 import { initHoldTips } from './holdtip'
 import { openCleanup } from './cleanup'
+import { openBoxNumbers } from './boxnumbers'
 import { overlayStaged, editToast, undoToast, missingText, openReview, openHistory, shortPath, errText } from './staged'
 import { undoChange, waitForRunningUndo } from './undo'
 import { openBulkRename } from './bulkrename'
@@ -4270,6 +4271,9 @@ findReplaceBtn.addEventListener('click', () => {
     openCleanup([...state.selectedIds], async () => { state.tagValues = new Map(); await refreshAfterEdit() }) })
   document.getElementById('cleanup-convert-btn')!.addEventListener('click', () => { shut()
     openConvertAudio(refreshAfterWrite).catch(e => toast(`Convert audio: ${errText(e)}`, 'error')) })
+  document.getElementById('cleanup-boxnum-btn')!.addEventListener('click', () => { shut()
+    openBoxNumbers([...state.selectedIds], staged => staged ? refreshAfterStage() : refreshAfterBulk())
+      .catch(e => toast(`Box set numbers: ${errText(e)}`, 'error')) })
   document.getElementById('cleanup-mp3ids-btn')!.addEventListener('click', () => { shut()
     openMp3Ids().catch(e => toast(`MP3 recording IDs: ${errText(e)}`, 'error')) })
   document.getElementById('cleanup-folders-btn')!.addEventListener('click', () => { shut()

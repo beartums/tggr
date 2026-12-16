@@ -2270,3 +2270,4 @@ button.scan-status[hidden] { display: none; }
 .lm-clash:empty { display: none; }
 .lm-clash .pr-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0; margin: 0 0 8px; border: 0; }
 .lm-clash .pr-msg { color: var(--text-muted); }
+.bn-mark { width: 64px; color: var(--accent, #4c8dff); }

@@ -21,6 +21,7 @@ export const APP_HTML = `
         <div id="cleanup-menu" class="ib-menu" role="menu" hidden>
           <button id="cleanup-tags-btn" class="ib-mi" type="button" role="menuitem" title="Standardize tag separators (Folk/Celtic → Folk; Celtic)">Tag separators…</button>
           <button id="cleanup-convert-btn" class="ib-mi" type="button" role="menuitem" title="Audio tggr can't read (WAV, AIFF, WMA) converted to FLAC or MP3; protected iTunes .m4p listed">Convert audio…</button>
+          <button id="cleanup-boxnum-btn" class="ib-mi" type="button" role="menuitem" title="Box sets numbered straight through their discs (disc 2 starting at 27): renumber each disc from its MusicBrainz release">Box set numbers…</button>
           <button id="cleanup-mp3ids-btn" class="ib-mi" type="button" role="menuitem" title="MP3s whose two recording-ID frames disagree (TXXX vs the UFID players and Aurral read): make them match">MP3 recording IDs…</button>
           <button id="cleanup-folders-btn" class="ib-mi" type="button" role="menuitem" title="Folders with no tracks left, in one, some or all libraries: pick which to delete">Empty folders…</button>
         </div>
